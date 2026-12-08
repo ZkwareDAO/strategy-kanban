@@ -44,6 +44,11 @@ export default defineConfig(({ mode }) => {
           target: env.VITE_DATA_SERVER || 'http://127.0.0.1:3001',
           rewrite: (path) => path.replace(/^\/kline-data-v2/, '/data/klines'),
         },
+        // K 线数据位于 $DATA_ROOT/kline，URL 路径与磁盘路径一致，无需 rewrite。
+        // 必须放在 /kline-data-v2 之后：'/kline' 前缀也会匹配 '/kline-data-v2'。
+        [env.VITE_DATA_KLINE_BASE_URL || '/kline']: {
+          target: env.VITE_DATA_SERVER || 'http://127.0.0.1:3001',
+        },
       },
       watch: {
         // public/ 下的数据目录通常是指向外部大目录的符号链接（静态数据，无需 HMR）。
