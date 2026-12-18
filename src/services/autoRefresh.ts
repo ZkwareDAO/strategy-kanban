@@ -111,6 +111,15 @@ export class AutoRefreshScheduler {
     this.setStatus('off')
   }
 
+  /** 日期切换后丢弃指纹与在途探针，下一轮只建立新基线，避免一次多余重载。 */
+  resetBaseline() {
+    this.fingerprint = null
+    this.probeSequence += 1
+    this.probing = false
+    this.controller?.abort()
+    this.controller = null
+  }
+
   async probe(): Promise<void> {
     if (this.visibility() === 'hidden' || this.unavailable || this.probing) return
     const epoch = this.epoch
@@ -146,12 +155,16 @@ export class AutoRefreshScheduler {
   }
 }
 
+export interface AutoRefreshController {
+  resetBaseline(): void
+}
+
 export function useAutoRefresh(
   domain: RefreshDomain,
   probe: (signal?: AbortSignal) => Promise<string | null | TextFetchResult>,
   onChange: () => void | Promise<void>,
   enabled = true,
-) {
+): AutoRefreshController {
   let scheduler: AutoRefreshScheduler | null = null
 
   onMounted(() => {
@@ -170,4 +183,8 @@ export function useAutoRefresh(
     scheduler?.stop()
     scheduler = null
   })
+
+  return {
+    resetBaseline: () => { scheduler?.resetBaseline() },
+  }
 }

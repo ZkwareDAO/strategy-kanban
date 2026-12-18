@@ -29,4 +29,18 @@ describe('Markdown 数据表解析', () => {
   it('没有合法表头时分隔线的普通文本不当作数据表', () => {
     expect(parseMarkdownTable('一段分析文字\n\n- 条目')).toEqual([])
   })
+
+  it('行尾转义竖线、反斜杠转义与多余单元格不丢内容', () => {
+    const text = [
+      '| 风险编号 | 风险内容 |',
+      '| --- | --- |',
+      '| risk-trailing | 行尾转义 \\|',
+      '| risk-extra | 前半 \\| 后半 |',
+      '| risk-backslash | path\\\\| tail |',
+    ].join('\n')
+    const rows = parseMarkdownTable(text)
+    expect(rows[0]['风险内容']).toBe('行尾转义 |')
+    expect(rows[1]['风险内容']).toBe('前半 | 后半')
+    expect(rows[2]['风险内容']).toBe('path\\ | tail')
+  })
 })

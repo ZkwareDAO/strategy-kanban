@@ -93,9 +93,10 @@ const totalRows = computed(() => [
 function rawNumber(record: Record<string, unknown> | null, key: string): number | null {
   if (!record) return null
   const raw = record[key]
-  // null / 空字符串不是 0；缺失必须显示 —。
-  if (raw === null || raw === undefined || raw === '') return null
-  const value = Number(raw)
+  // null / 空字符串 / 纯空白不是 0；缺失必须显示 —。
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'string' && raw.trim() === '') return null
+  const value = Number(typeof raw === 'string' ? raw.trim() : raw)
   return Number.isFinite(value) ? value : null
 }
 

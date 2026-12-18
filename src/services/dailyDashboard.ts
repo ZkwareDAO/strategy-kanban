@@ -48,7 +48,8 @@ export const defaultDashboardDependencies: DashboardDependencies = {
   getDayRuns: (day, options) => dataRepository.getDayRunsStrict(day, options),
   getDiscoveryRuns: (options) => dataRepository.getDiscoveryRunsStrict(options),
   getZkfinDaily: () => zkfinRepository.getDailySummaries(),
-  getZkfinAsset: (day) => zkfinRepository.getAssetReport(day),
+  // D 卡只展示核心三项，不依赖 total-assets 币种文件，避免其故障拖垮整张卡。
+  getZkfinAsset: (day) => zkfinRepository.getAssetReport(day, { withCurrency: false }),
   getZkfinRange: (day, days) => zkfinRepository.getAssetRange(day, days),
   getZkfinPortfolios: (day) => zkfinRepository.getPortfolios(day),
   getZkfinSummary: (day) => zkfinRepository.getSummary(day),
@@ -232,6 +233,8 @@ export interface ZkfinCardData extends ZkfinDailyRow {
   summary: ZkfinSummary | null
   analysis: ZkfinAnalysis | null
   risks: ZkfinRiskWarning[]
+  /** 风险读取失败时展示 — 与错误提示，不伪装成 0 条 */
+  risksError?: string
 }
 
 export async function loadZkfinCard(
@@ -257,6 +260,9 @@ export async function loadZkfinCard(
   const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null
   const analysis = analysisResult.status === 'fulfilled' ? analysisResult.value : null
   const risks = risksResult.status === 'fulfilled' ? risksResult.value : []
+  const risksError = risksResult.status === 'rejected'
+    ? (risksResult.reason instanceof Error ? risksResult.reason.message : '风险数据读取失败')
+    : undefined
   const rangeRows = rangeResult.status === 'fulfilled' ? rangeResult.value : []
   // 区间内同一业务日期可能来自多个目录，repository 已按日期保留较晚快照。
   const currentPoint = legacy ? rangeRows.find((item) => item.date === row.date) ?? null : null
@@ -275,9 +281,10 @@ export async function loadZkfinCard(
   if (legacy && deps.getZkfinPortfolios) {
     const previousPoint = rangeRows.filter((item) => item.date < row.date).at(-1)
     if (previousPoint) {
+      const previousDay = previousPoint.sourceDay ?? isoToCompact(previousPoint.date)
       const [currentPortfolios, previousPortfolios] = await Promise.allSettled([
         deps.getZkfinPortfolios(day),
-        deps.getZkfinPortfolios(isoToCompact(previousPoint.date)),
+        deps.getZkfinPortfolios(previousDay),
       ])
       if (currentPortfolios.status === 'fulfilled' && previousPortfolios.status === 'fulfilled') {
         movers = aggregatePortfolios(currentPortfolios.value, previousPortfolios.value)
@@ -326,12 +333,13 @@ export async function loadZkfinCard(
       row.totalDebtsChangePct ?? currentPoint?.totalDebtsChangePct,
       oneDay?.totalDebts?.pct,
     ),
-    riskCount: row.riskCount ?? risks.length,
+    riskCount: row.riskCount ?? (risksResult.status === 'fulfilled' ? risks.length : null),
     trend,
     movers,
     summary,
     analysis,
     risks,
+    risksError,
   }, true)
 }
 
@@ -408,9 +416,10 @@ export async function probeHomeCatalogs(
   if (!datasourceConfig.features.zkfin) {
     return dataRepository.getCatalogProbe(cacheBust, signal)
   }
-  // legacy 源不做 catalog 探测；日期尚未确定时只探测策略目录，避免请求 catalog.csv。
+  // legacy 源不做 catalog 探测；日期尚未初始化时返回 pending 基线，
+  // 避免首页首次探针早于 onMounted 时因策略 catalog 缺失被误标 unavailable。
   if (datasourceConfig.data.zkfinSource === 'legacy-markdown' && !selectedDay) {
-    return dataRepository.getCatalogProbe(cacheBust, signal)
+    return { text: 'pending-selected-date', status: 'ok' }
   }
   const zkfinProbe = datasourceConfig.data.zkfinSource === 'legacy-markdown'
     ? zkfinRepository.getSelectedDayProbe(selectedDay!, cacheBust, signal)

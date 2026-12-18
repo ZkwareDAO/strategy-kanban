@@ -78,6 +78,7 @@ function changeDate(date: string) {
   selectedDate.value = date
   appStore.setDate(date)
   void router.replace({ query: { ...route.query, date } })
+  if (datasourceConfig.data.zkfinSource === 'legacy-markdown') autoRefresh.resetBaseline()
   void loadAll(true)
 }
 
@@ -105,7 +106,7 @@ watch(() => refreshBus.homeVersion, (value, previous) => {
   if (value !== previous) void loadAll(false)
 })
 
-useAutoRefresh('home', (signal) =>
+const autoRefresh = useAutoRefresh('home', (signal) =>
   probeHomeCatalogs(datasourceConfig.refresh.probeCacheBust, signal, selectedDate.value), async () => {
   dataRepository.clearCache()
   if (datasourceConfig.features.zkfin) zkfinRepository.clearCache()
@@ -128,6 +129,7 @@ onMounted(async () => {
   )
   selectedDate.value = date
   appStore.setDate(date)
+  if (datasourceConfig.data.zkfinSource === 'legacy-markdown') autoRefresh.resetBaseline()
   if (route.query.date !== date) {
     void router.replace({ query: { ...route.query, date } })
   }

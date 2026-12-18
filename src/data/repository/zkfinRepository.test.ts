@@ -45,7 +45,7 @@ describe('ZkfinDataRepository', () => {
     const repository = new ZkfinDataRepository(normalizeConfig({ data: { zkfinSource: 'normalized' } }), client)
     await repository.getCatalogProbe(false)
     expect(client.fetchTextWithStatus).toHaveBeenLastCalledWith(
-      '/zkfin-workspace/zkfin-data/catalog.csv', undefined,
+      '/zkfin-workspace/zkfin-data/catalog.csv', undefined, { bypassCache: true },
     )
     await repository.getCatalogProbe(true)
     expect(vi.mocked(client.fetchTextWithStatus).mock.calls.at(-1)?.[0])

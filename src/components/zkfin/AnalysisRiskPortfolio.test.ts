@@ -32,7 +32,7 @@ describe('zkfin 分析风险组合区', () => {
         analysis: {
           date: '2026-12-17', generatedAt: '', detailTriggered: false, detailThreshold: null,
           summary: { netAssets: null, netAssetsChange: null, chaserChange: null, optionsChange: null, debtsChange: null, text: '' },
-          totals: {}, chaser: { market_value_change: null, principal: '' },
+          totals: {}, chaser: { market_value_change: '   ', principal: '' },
           options: null, riskPoints: [], markdown: '',
         },
         risks: [], portfolios: [], previousPortfolios: [], debts: [],

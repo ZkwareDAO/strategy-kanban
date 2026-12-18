@@ -88,7 +88,12 @@ export function applyLegacyTotalAssets(
   asset: ZkfinDailyRow,
   totalRows: CsvRow[],
 ): ZkfinDailyRow {
-  const row = totalRows.find((item) => text(item, 'Date', 'date') === asset.date) ?? totalRows[0]
+  const sameDate = totalRows.find((item) => text(item, 'Date', 'date') === asset.date)
+  const onlyUndated = totalRows.length === 1 && !text(totalRows[0], 'Date', 'date')
+    ? totalRows[0]
+    : undefined
+  // 不同日期的宽表不能挂到当前 asset 上；仅同日期或单行无 Date 时采用。
+  const row = sameDate ?? onlyUndated
   if (!row) return asset
   const known = new Set(['Date', 'date', 'total', ...OTHER_ASSET_COLUMNS])
   const dynamicOther = Object.keys(row)

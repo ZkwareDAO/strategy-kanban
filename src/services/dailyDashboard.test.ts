@@ -234,8 +234,9 @@ describe('首页卡片聚合', () => {
     })
     try {
       await expect(probeHomeCatalogs(false)).resolves.toEqual({
-        text: 'strategy-catalog', status: 'ok',
+        text: 'pending-selected-date', status: 'ok',
       })
+      expect(strategy).not.toHaveBeenCalled()
       expect(catalog).not.toHaveBeenCalled()
       expect(selected).not.toHaveBeenCalled()
 
@@ -287,6 +288,7 @@ describe('首页卡片聚合', () => {
     try {
       const previous = daily({
         date: '2026-12-16',
+        sourceDay: '20261217',
         totalAssets: 1100000,
         netAssets: 700000,
         totalDebts: 400000,
@@ -295,6 +297,7 @@ describe('首页卡片聚合', () => {
       })
       const current = daily({
         date: '2026-12-17',
+        sourceDay: '20261218',
         totalAssets: 1200000,
         netAssets: 800000,
         totalDebts: 400000,
@@ -305,12 +308,12 @@ describe('首页卡片聚合', () => {
         date: string; portfolio: string; parentPortfolio: string; currency: string
         balance: number | null; valueOfUsdt: number | null; price: number | null; shares: number | null
       }>> = {
-        20261217: [
+        20261218: [
           { date: '2026-12-17', portfolio: 'P_UP', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1200, price: 1, shares: null },
           { date: '2026-12-17', portfolio: 'P_DOWN', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 900, price: 1, shares: null },
           { date: '2026-12-17', portfolio: 'P_FLAT', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 500, price: 1, shares: null },
         ],
-        20261216: [
+        20261217: [
           { date: '2026-12-16', portfolio: 'P_UP', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1000, price: 1, shares: null },
           { date: '2026-12-16', portfolio: 'P_DOWN', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1000, price: 1, shares: null },
           { date: '2026-12-16', portfolio: 'P_FLAT', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 500, price: 1, shares: null },
@@ -320,13 +323,14 @@ describe('首页卡片聚合', () => {
       // getAssetReport 返回原始 asset 行（无日变动），由区间点补齐。
       const rawAsset = daily({
         date: '2026-12-17',
+        sourceDay: '20261218',
         totalAssets: 1200000,
         netAssets: 800000,
         totalDebts: 400000,
         netAssetsChange: null,
         netAssetsChangePct: null,
       })
-      const card = await loadZkfinCard('20261217', deps({
+      const card = await loadZkfinCard('20261218', deps({
         getZkfinAsset: async () => rawAsset,
         getZkfinRange: async () => [previous, current],
         getZkfinPortfolios,
@@ -335,12 +339,31 @@ describe('首页卡片聚合', () => {
       expect(card.data?.netAssetsChange).toBe(100000)
       expect(card.data?.netAssetsChangePct).toBe(0.142857)
       expect(card.data?.trend).toEqual([700000, 800000])
+      // 上一期持仓按 series 点的来源目录日读取，不用业务日期回推目录日。
+      expect(getZkfinPortfolios).toHaveBeenCalledWith('20261218')
       expect(getZkfinPortfolios).toHaveBeenCalledWith('20261217')
-      expect(getZkfinPortfolios).toHaveBeenCalledWith('20261216')
       expect(card.data?.movers.map((mover) => mover.portfolio)).toEqual(['P_UP', 'P_DOWN'])
       expect(card.data?.movers[0]).toMatchObject({
         portfolio: 'P_UP', valueUsdt: 1200, change1dUsdt: 200, change1dPct: 0.2,
       })
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+    }
+  })
+
+  it('legacy D 卡风险读取失败时风险数显示 — 并记录错误，不伪装成 0 条', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    try {
+      const asset = daily({ date: '2026-12-17', riskCount: null })
+      const card = await loadZkfinCard('20261217', deps({
+        getZkfinAsset: async () => asset,
+        getZkfinRange: async () => [asset],
+        getZkfinRisks: async () => { throw new Error('risk down') },
+      }))
+      expect(card.hasData).toBe(true)
+      expect(card.data?.riskCount).toBeNull()
+      expect(card.data?.risksError).toContain('risk down')
     } finally {
       datasourceConfig.data.zkfinSource = original
     }

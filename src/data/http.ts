@@ -22,11 +22,20 @@ export interface JsonFetchResult<T> {
   status: 'ok' | 'missing' | 'error'
 }
 
+export interface FetchTextOptions {
+  /** 探针等一次性读取：不读也不写共享 LRU 缓存 */
+  bypassCache?: boolean
+}
+
 export interface HttpClient {
   /** 读取文本；404/网络错误返回 null */
   fetchText(url: string): Promise<string | null>
   /** 保留缺失与网络失败的区别，供自动刷新决定是否停用 */
-  fetchTextWithStatus(url: string, signal?: AbortSignal): Promise<TextFetchResult>
+  fetchTextWithStatus(
+    url: string,
+    signal?: AbortSignal,
+    options?: FetchTextOptions,
+  ): Promise<TextFetchResult>
   /** 读取 JSON；缺失或解析失败返回 null */
   fetchJson<T>(url: string): Promise<T | null>
   /** 读取 CSV；缺失返回空数组 */
@@ -78,15 +87,22 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const run = createLimiter(limit)
   const inFlight = new Map<string, Promise<TextFetchResult>>()
 
-  async function fetchTextWithStatus(url: string, signal?: AbortSignal): Promise<TextFetchResult> {
-    const cached = cache.get(url)
-    if (cached !== undefined) return { text: cached, status: 'ok' }
+  async function fetchTextWithStatus(
+    url: string,
+    signal?: AbortSignal,
+    options: FetchTextOptions = {},
+  ): Promise<TextFetchResult> {
+    const bypassCache = options.bypassCache === true
+    if (!bypassCache) {
+      const cached = cache.get(url)
+      if (cached !== undefined) return { text: cached, status: 'ok' }
 
-    // 带 signal 的请求（探针）独立发起，不加入共享 inFlight；
-    // 否则任一方 abort 会连带取消另一方，或探针 signal 被业务请求复用。
-    if (!signal) {
-      const pending = inFlight.get(url)
-      if (pending) return pending
+      // 带 signal 的请求（探针）独立发起，不加入共享 inFlight；
+      // 否则任一方 abort 会连带取消另一方，或探针 signal 被业务请求复用。
+      if (!signal) {
+        const pending = inFlight.get(url)
+        if (pending) return pending
+      }
     }
 
     const request = (async (): Promise<TextFetchResult> => {
@@ -96,17 +112,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           if (response.status === 404) return { text: null, status: 'missing' }
           if (!response.ok) return { text: null, status: 'error' }
           const text = await response.text()
-          cache.set(url, text)
+          if (!bypassCache) cache.set(url, text)
           return { text, status: 'ok' }
         })
       } catch {
         return { text: null, status: 'error' }
       } finally {
-        if (!signal) inFlight.delete(url)
+        if (!signal && !bypassCache) inFlight.delete(url)
       }
     })()
 
-    if (!signal) {
+    if (!signal && !bypassCache) {
       inFlight.set(url, request)
     }
     return request

@@ -17,6 +17,10 @@ const props = defineProps<{
   currentDate: string
   summaryError?: string
   assetError?: string
+  seriesError?: string
+  ytdError?: string
+  ytdBase?: ZkfinDailyRow | null
+  seriesLoading?: boolean
   range?: 7 | 30 | 90
   legacy?: boolean
 }>()
@@ -26,13 +30,6 @@ const emit = defineEmits<{
   retry: []
 }>()
 const localRange = ref<7 | 30 | 90>(30)
-const activeRange = computed({
-  get: () => props.range ?? localRange.value,
-  set: (value: 7 | 30 | 90) => {
-    localRange.value = value
-    emit('update:range', value)
-  },
-})
 const trendDays = computed<7 | 30 | 90 | 365>({
   get: () => props.range ?? localRange.value,
   set: (value) => {
@@ -73,12 +70,16 @@ const coreMetrics = computed(() => {
 })
 
 const rangeRows = computed(() => ranges.map((range) => {
-  const net = resolveRangeChange(props.rows, props.currentDate, range.key, 'netAssets', props.summary)
-  const assets = resolveRangeChange(props.rows, props.currentDate, range.key, 'totalAssets', props.summary)
+  // 上一年末基期只允许 YTD 行使用；非 YTD 仅按本区间窗口计算，避免误用 YTD 点。
+  const rows = range.key === 'ytd' && props.ytdBase
+    ? [...props.rows, props.ytdBase]
+    : props.rows
+  const net = resolveRangeChange(rows, props.currentDate, range.key, 'netAssets', props.summary)
+  const assets = resolveRangeChange(rows, props.currentDate, range.key, 'totalAssets', props.summary)
   return { ...range, net, assets }
 }))
 const seriesHint = computed(() => props.legacy
-  ? `真实库无日期索引；趋势按所选日期向前读取 ${activeRange.value} 天（缺失日不补 0）`
+  ? '真实库无日期索引；区间与趋势按所选日期向前读取（缺失日不补 0）'
   : '')
 const trendOptions = computed<Array<7 | 30 | 90 | 365>>(() =>
   props.legacy ? [7, 30, 90] : [7, 30, 90, 365],
@@ -131,6 +132,14 @@ const currencyOption = computed<EChartsOption>(() => ({
       <span>{{ assetError }}</span>
       <button type="button" @click="emit('retry')">重试</button>
     </div>
+    <div v-if="seriesError" class="block-error" role="alert">
+      <span>{{ seriesError }}</span>
+      <button type="button" @click="emit('retry')">重试</button>
+    </div>
+    <div v-if="ytdError" class="block-error" role="alert">
+      <span>{{ ytdError }}</span>
+      <button type="button" @click="emit('retry')">重试</button>
+    </div>
     <div v-if="summaryError" class="block-error" role="alert">
       {{ summaryError }}；{{ legacy ? '区间与趋势仍按所选日期的 asset-report 读取。' : '区间与趋势仍可使用 daily_summary 数据。' }}
     </div>
@@ -156,13 +165,21 @@ const currencyOption = computed<EChartsOption>(() => ({
             <tr><th>区间</th><th>净资产变动 (U)</th><th>净资产幅度</th><th>总资产变动 (U)</th><th>总资产幅度</th></tr>
           </thead>
           <tbody>
-            <tr v-for="range in rangeRows" :key="range.key">
-              <td>{{ range.label }}</td>
-              <td :class="trendClass(range.net?.amount)">{{ formatSignedAmount(range.net?.amount) }}</td>
-              <td :class="trendClass(range.net?.amount)">{{ formatPct(range.net?.pct, true) }}</td>
-              <td :class="trendClass(range.assets?.amount)">{{ formatSignedAmount(range.assets?.amount) }}</td>
-              <td :class="trendClass(range.assets?.amount)">{{ formatPct(range.assets?.pct, true) }}</td>
+            <tr v-if="legacy && seriesLoading && !rows.length">
+              <td colspan="5" class="empty-copy">区间数据加载中…</td>
             </tr>
+            <tr v-else-if="legacy && !seriesLoading && !rows.length">
+              <td colspan="5" class="empty-copy">所选日期暂无区间数据</td>
+            </tr>
+            <template v-else>
+              <tr v-for="range in rangeRows" :key="range.key">
+                <td>{{ range.label }}</td>
+                <td :class="trendClass(range.net?.amount)">{{ formatSignedAmount(range.net?.amount) }}</td>
+                <td :class="trendClass(range.net?.amount)">{{ formatPct(range.net?.pct, true) }}</td>
+                <td :class="trendClass(range.assets?.amount)">{{ formatSignedAmount(range.assets?.amount) }}</td>
+                <td :class="trendClass(range.assets?.amount)">{{ formatPct(range.assets?.pct, true) }}</td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -187,7 +204,7 @@ const currencyOption = computed<EChartsOption>(() => ({
         </div>
       </div>
       <EChartPanel v-if="trendRows.length" :option="trendOption" height="360px" />
-      <p v-else class="empty-copy">所选范围暂无趋势数据</p>
+      <p v-else class="empty-copy">{{ seriesLoading ? '趋势数据加载中…' : '所选范围暂无趋势数据' }}</p>
     </section>
 
     <section class="panel">

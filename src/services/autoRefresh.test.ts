@@ -128,4 +128,22 @@ describe('AutoRefreshScheduler', () => {
     await flush()
     expect(onChange).not.toHaveBeenCalled()
   })
+
+  it('resetBaseline 后下一轮只建立新日期基线，不触发多余重载', async () => {
+    const probe = vi.fn(async () => 'date-17:files')
+    const onChange = vi.fn(async () => {})
+    scheduler = new AutoRefreshScheduler({ probe, onChange, intervalMs: 30000 })
+    scheduler.start()
+    await flush()
+    expect(onChange).not.toHaveBeenCalled()
+
+    probe.mockResolvedValue('date-18:files')
+    scheduler.resetBaseline()
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(onChange).not.toHaveBeenCalled()
+
+    probe.mockResolvedValue('date-18:files-changed')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
 })

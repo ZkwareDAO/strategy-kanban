@@ -12,6 +12,8 @@ export type ZkfinChanges = Partial<
 
 export interface ZkfinDailyRow {
   date: string
+  /** legacy：该业务日期快照的来源目录日 YYYYMMDD（目录日可能早于/晚于表内 Date） */
+  sourceDay?: string
   totalAssets: number | null
   netAssets: number | null
   totalDebts: number | null

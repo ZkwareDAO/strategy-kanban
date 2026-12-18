@@ -25,6 +25,11 @@ const rows = ref<ZkfinDailyRow[]>([])
 const series = ref<ZkfinDailyRow[]>([])
 const ytdBase = ref<ZkfinDailyRow | null>(null)
 const selectedRange = ref<7 | 30 | 90>(30)
+const seriesLoading = ref(false)
+const seriesError = ref('')
+const ytdError = ref('')
+const previousPortfolios = ref<ZkfinPortfolio[]>([])
+let resetProbeBaseline = () => {}
 let seriesSequence = 0
 const loading = ref(false)
 const loaded = ref(false)
@@ -38,7 +43,6 @@ const bundle = ref<ZkfinDayBundle>({
   portfolios: [],
   debts: [],
 })
-const previousPortfolios = ref<ZkfinPortfolio[]>([])
 let requestSequence = 0
 let baseRequestSequence = 0
 
@@ -63,9 +67,7 @@ const currentRow = computed(() => {
   return rows.value.find((row) => row.date === currentIso.value) ?? null
 })
 const currentDataDate = computed(() => currentRow.value?.date ?? currentIso.value)
-const overviewRows = computed(() => legacy
-  ? [...(ytdBase.value ? [ytdBase.value] : []), ...series.value]
-  : rows.value)
+const overviewRows = computed(() => legacy ? series.value : rows.value)
 const bundleErrors = computed(() => Object.entries(bundle.value.errors ?? {}))
 const isEmpty = computed(() => loaded.value && !loading.value &&
   !baseError.value && !dayError.value && bundleErrors.value.length === 0 &&
@@ -156,38 +158,56 @@ async function syncPreviousPortfolios(day: string) {
     previousPortfolios.value = []
     return
   }
+  // 用快照来源目录日回查，避免目录日与表内业务日期不一致时读错目录。
+  const previousDay = previousPoint.sourceDay ?? isoToCompact(previousPoint.date)
   const before = await zkfinRepository
-    .getPortfolios(isoToCompact(previousPoint.date))
+    .getPortfolios(previousDay)
     .catch(() => [])
   if (day === selectedDate.value && (bundle.value.asset?.date ?? null) === assetDate) {
     previousPortfolios.value = before
   }
 }
 
+function errorText(reason: unknown, fallback: string): string {
+  return reason instanceof Error ? reason.message : fallback
+}
+
+/** 区间表始终读取 90 日+基期序列；趋势 7/30/90 按钮只做本地筛选，与区间表解耦。 */
 async function loadSeries() {
   if (!legacy || !selectedDate.value) return
   const sequence = ++seriesSequence
   const day = selectedDate.value
-  try {
-    const [next, base] = await Promise.all([
-      zkfinRepository.getAssetRange(day, selectedRange.value),
-      zkfinRepository.getYtdBase(day).catch(() => null),
-    ])
-    if (sequence !== seriesSequence || day !== selectedDate.value) return
-    series.value = next
-    ytdBase.value = base
+  seriesLoading.value = true
+  const [rangeResult, ytdResult] = await Promise.allSettled([
+    zkfinRepository.getAssetRange(day, 90),
+    zkfinRepository.getYtdBase(day),
+  ])
+  if (sequence !== seriesSequence || day !== selectedDate.value) return
+  seriesLoading.value = false
+  if (rangeResult.status === 'fulfilled') {
+    series.value = rangeResult.value
+    seriesError.value = ''
     void syncPreviousPortfolios(day)
-  } catch {
-    if (sequence === seriesSequence) {
-      series.value = []
-      ytdBase.value = null
-    }
+  } else {
+    // 保留已成功的 ytdBase；区间失败单独暴露给资产总览重试。
+    seriesError.value = errorText(rangeResult.reason, '区间数据读取失败')
+    previousPortfolios.value = []
+  }
+  if (ytdResult.status === 'fulfilled') {
+    ytdBase.value = ytdResult.value
+    ytdError.value = ''
+  } else {
+    ytdError.value = errorText(ytdResult.reason, 'YTD 基期读取失败')
   }
 }
 
 function changeRange(range: 7 | 30 | 90) {
   selectedRange.value = range
-  void loadSeries()
+}
+
+function retryOverview() {
+  if (!selectedDate.value) return
+  void Promise.all([loadDay(false), loadSeries()])
 }
 
 async function refreshCurrent(clearCache = false) {
@@ -209,6 +229,10 @@ function changeDate(date: string) {
   series.value = []
   ytdBase.value = null
   previousPortfolios.value = []
+  seriesError.value = ''
+  ytdError.value = ''
+  seriesLoading.value = false
+  if (legacy) resetProbeBaseline()
   void loadDay()
   void loadSeries()
 }
@@ -251,7 +275,7 @@ watch(() => refreshBus.zkfinVersion, (value, previous) => {
   if (value !== previous) void refreshCurrent(false)
 })
 
-useAutoRefresh(
+const autoRefreshController = useAutoRefresh(
   'zkfin',
   (signal) => {
     if (legacy) {
@@ -271,6 +295,7 @@ useAutoRefresh(
   },
   enabled,
 )
+resetProbeBaseline = autoRefreshController.resetBaseline
 
 onMounted(async () => {
   if (!enabled) {
@@ -288,6 +313,7 @@ onMounted(async () => {
     legacy ? compactDaysAgo(0) : '',
   )
   selectedDate.value = requested
+  if (legacy) resetProbeBaseline()
   if (selectedDate.value) {
     appStore.setDate(selectedDate.value)
     if (route.query.date !== selectedDate.value) {
@@ -307,6 +333,9 @@ onMounted(async () => {
         <p class="eyebrow">ZKFIN WORKSPACE</p>
         <h1>zkfin 看板</h1>
         <p class="subtitle">资产、风险与组合结构；金额单位 U，比率按小数契约展示</p>
+        <p v-if="legacy && currentRow" class="data-note">
+          数据日期：{{ currentDataDate }}（所选目录 {{ selectedDate }}；风险与负债同按数据日期读取）
+        </p>
       </div>
       <div v-if="enabled" class="date-tools">
         <button
@@ -364,10 +393,14 @@ onMounted(async () => {
             :current-date="currentDataDate"
             :summary-error="bundle.errors?.summary"
             :asset-error="bundle.errors?.asset"
+            :series-error="seriesError"
+            :ytd-error="ytdError"
+            :ytd-base="ytdBase"
+            :series-loading="seriesLoading"
             :range="legacy ? selectedRange : undefined"
             :legacy="legacy"
             @update:range="changeRange"
-            @retry="loadDay(false)"
+            @retry="retryOverview"
           />
         </div>
         <div v-show="activeTab === 'analysis'" role="tabpanel">
@@ -397,6 +430,7 @@ onMounted(async () => {
 .eyebrow { color: #0f766e; font-size: 11px; font-weight: 700; letter-spacing: 1.6px; margin-bottom: 5px; }
 h1 { font-size: 28px; letter-spacing: -0.4px; }
 .subtitle { margin-top: 6px; color: #64748b; font-size: 13px; }
+.data-note { margin-top: 4px; color: #0f766e; font-size: 12px; }
 .date-tools { display: flex; align-items: center; gap: 10px; }
 .latest-btn { height: 32px; padding: 0 13px; border: 1px solid #dbe3ef; border-radius: 7px; background: white; color: #475569; cursor: pointer; }
 .latest-btn:hover:not(:disabled) { color: #2563eb; border-color: #93c5fd; }

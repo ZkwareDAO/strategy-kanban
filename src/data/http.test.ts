@@ -53,6 +53,18 @@ describe('data/http', () => {
     await expect(client.fetchCsv('/daily.csv')).resolves.toEqual([])
   })
 
+  it('bypassCache 探针不读写共享 LRU 缓存', async () => {
+    const fetchImpl = vi.fn(async () => okResponse('fresh'))
+    const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    await client.fetchText('/shared.csv')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    // 业务命中缓存；探针绕过缓存每次读源。
+    await client.fetchTextWithStatus('/shared.csv', undefined, { bypassCache: true })
+    await client.fetchTextWithStatus('/shared.csv', undefined, { bypassCache: true })
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
   it('deduplicates concurrent requests for the same url', async () => {
     const fetchImpl = vi.fn(async () => okResponse('x'))
     const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })

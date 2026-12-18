@@ -23,7 +23,11 @@ const metrics = computed(() => {
       tone: trendClass(data.netAssetsChange),
       hint: formatPct(data.netAssetsChangePct, true),
     },
-    { label: '风险提示', value: String(data.riskCount ?? '—') },
+    {
+      label: '风险提示',
+      value: data.riskCount === null ? '—' : String(data.riskCount),
+      hint: data.risksError ? '读取失败' : undefined,
+    },
   ]
 })
 

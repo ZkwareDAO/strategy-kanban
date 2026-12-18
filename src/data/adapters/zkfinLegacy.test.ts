@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyLegacyTotalAssets,
   applyPreviousAsset,
   parseLegacyAssetReport,
   parseLegacyDebtRows,
@@ -22,6 +23,26 @@ describe('legacy zkfin 表头适配', () => {
       netAssets: null,
       totalDebts: 400000,
     })
+  })
+
+  it('total-assets 仅在同日期或单行无 Date 时合并，不把其它日期宽表挂到当前 asset', () => {
+    const asset = parseLegacyAssetReport([{
+      Date: '2026-12-17', total: '1200', net_assets: '800', total_debts: '400',
+    }])[0]
+    const otherDate = applyLegacyTotalAssets(asset, [{
+      Date: '2026-12-16', total: '999', btc: '100',
+    }])
+    expect(otherDate.totalAssets).toBe(1200)
+    expect(otherDate.btcValue).toBeNull()
+
+    const undatedSingle = applyLegacyTotalAssets(asset, [{ total: '1200', btc: '100' }])
+    expect(undatedSingle.btcValue).toBe(100)
+
+    const multiUndated = applyLegacyTotalAssets(asset, [
+      { total: '1200', btc: '100' },
+      { total: '1200', btc: '200' },
+    ])
+    expect(multiUndated.btcValue).toBeNull()
   })
 
   it('上一明确快照计算日变动，基期为 0 时幅度为 null', () => {

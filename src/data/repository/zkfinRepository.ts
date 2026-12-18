@@ -54,10 +54,22 @@ function dottedDay(day: string): string {
   return `${day.slice(0, 4)}_${day.slice(4, 6)}_${day.slice(6, 8)}`
 }
 
+function isoFromCompact(day: string): string {
+  return `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
+}
+
+function compactFromIso(date: string): string {
+  return date.replace(/-/g, '')
+}
+
+/** legacy 相邻基期缺文件时，最多再向前回探的天数。 */
+const LEGACY_BASE_BACKFILL_DAYS = 7
+
 export class ZkfinDataRepository {
   private readonly config: DatasourceConfig
   private readonly client: HttpClient
   private readonly legacy: boolean
+  private readonly legacyAssetPromises = new Map<string, Promise<ZkfinDailyRow | null>>()
 
   constructor(config: DatasourceConfig = datasourceConfig, client: HttpClient = http) {
     this.config = config
@@ -77,6 +89,7 @@ export class ZkfinDataRepository {
 
   clearCache(): void {
     this.client.clearCache()
+    this.legacyAssetPromises.clear()
   }
 
   private async csv(url: string): Promise<Record<string, string>[]> {
@@ -125,7 +138,11 @@ export class ZkfinDataRepository {
 
   async getCatalogProbe(cacheBust = false, signal?: AbortSignal) {
     const url = this.url('zkfinCatalog')
-    return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url, signal)
+    return this.client.fetchTextWithStatus(
+      cacheBust ? `${url}?t=${Date.now()}` : url,
+      signal,
+      { bypassCache: true },
+    )
   }
 
   async getDailySummaries(): Promise<ZkfinDailyRow[]> {
@@ -135,19 +152,44 @@ export class ZkfinDataRepository {
     return parseDailySummaryRows(rows)
   }
 
-  private async readLegacyAssetReport(day: string): Promise<ZkfinDailyRow | null> {
-    const markdown = await this.text(this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')))
-    return parseLegacyAssetReport(parseMarkdownTable(markdown))[0] ?? null
+  private readLegacyAssetReport(day: string): Promise<ZkfinDailyRow | null> {
+    let pending = this.legacyAssetPromises.get(day)
+    if (!pending) {
+      pending = (async () => {
+        const markdown = await this.text(
+          this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')),
+        )
+        const rows = parseLegacyAssetReport(parseMarkdownTable(markdown))
+        const latest = rows.sort((a, b) => b.date.localeCompare(a.date))[0]
+        return latest ? { ...latest, sourceDay: day } : null
+      })().catch((reason) => {
+        this.legacyAssetPromises.delete(day)
+        throw reason
+      })
+      this.legacyAssetPromises.set(day, pending)
+    }
+    return pending
   }
 
-  async getAssetReport(day: string): Promise<ZkfinDailyRow | null> {
+  /** 以所选目录 asset-report 的表内最大业务日期为有效数据日期；缺失时退回目录日。 */
+  private async resolveLegacyDataDate(day: string): Promise<string> {
+    const asset = await this.readLegacyAssetReport(day)
+    return asset?.date ?? isoFromCompact(day)
+  }
+
+  async getAssetReport(
+    day: string,
+    options: { withCurrency?: boolean } = {},
+  ): Promise<ZkfinDailyRow | null> {
     if (!this.legacy) {
       const rows = await this.getDailySummaries()
-      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
+      const iso = isoFromCompact(day)
       return rows.find((row) => row.date === iso) ?? null
     }
     const asset = await this.readLegacyAssetReport(day)
     if (!asset) return null
+    // 首页 D 卡只用核心三项，不读取 total-assets，避免币种文件故障拖垮整张卡。
+    if (options.withCurrency === false) return asset
     const totalMarkdown = await this.text(
       this.legacyUrl(this.legacyDayFile(day, 'daily-total-assets.md')),
     )
@@ -156,20 +198,45 @@ export class ZkfinDataRepository {
     return applyLegacyTotalAssets(asset, totalRows)
   }
 
-  /** 按明确日期读取区间和区间基期；404 跳过，网络/5xx 与当日一样显式失败。 */
+  /**
+   * 按明确目录日读取区间与基期；404 跳过，网络/5xx 显式失败。
+   * 锚点为所选目录 asset-report 的表内最大业务日期（目录日可能晚于表内 Date），
+   * 向前取满 days 天；若目标基期日缺文件，再逐日回探最多 7 天直至遇到最近可用点。
+   */
   async getAssetRange(endDay: string, days: 7 | 30 | 90): Promise<ZkfinDailyRow[]> {
     if (!this.legacy) return this.getDailySummaries()
-    const start = shiftCompactDate(endDay, -days)
-    // 区间变化需要基期（current - days），因此窗口含首尾共 days + 1 天。
-    const dates = Array.from({ length: days + 1 }, (_, index) => shiftCompactDate(start, index))
-    const chunks = await mapWithConcurrency(dates, 6, async (day) => {
-      const asset = await this.readLegacyAssetReport(day)
-      return asset ? [asset] : []
-    })
-    // 目录日与表内数据日期可能不同（如早间同步复用前一日数据）；
-    // 同一业务日期保留较晚目录的快照，避免趋势重复点。
+    const selected = await this.readLegacyAssetReport(endDay)
+    if (!selected) return []
+    const targetBaseIso = isoFromCompact(
+      shiftCompactDate(compactFromIso(selected.date), -days),
+    )
+    // 目录日降序遍历，同一业务日期保留较晚目录的快照，避免趋势重复点。
     const byDate = new Map<string, ZkfinDailyRow>()
-    for (const asset of chunks.flat()) byDate.set(asset.date, asset)
+    const collect = (asset: ZkfinDailyRow | null) => {
+      if (asset && !byDate.has(asset.date)) byDate.set(asset.date, asset)
+    }
+    const hasBase = () =>
+      [...byDate.keys()].some((date) => date <= targetBaseIso)
+    collect(selected)
+    let cursor = shiftCompactDate(endDay, -1)
+    const fetchDirs = async (count: number) => {
+      const dirs: string[] = []
+      for (let index = 0; index < count && cursor; index += 1) {
+        dirs.push(cursor)
+        cursor = shiftCompactDate(cursor, -1)
+      }
+      if (dirs.length === 0) return
+      const assets = await mapWithConcurrency(dirs, 6, (dir) => this.readLegacyAssetReport(dir))
+      assets.forEach(collect)
+    }
+    await fetchDirs(days)
+    for (
+      let backfill = 0;
+      !hasBase() && cursor && backfill < LEGACY_BASE_BACKFILL_DAYS;
+      backfill += 1
+    ) {
+      await fetchDirs(1)
+    }
     const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
     return points.map((asset, index) => applyPreviousAsset(
       asset,
@@ -178,12 +245,13 @@ export class ZkfinDataRepository {
   }
 
   /**
-   * legacy YTD 基期：从上一年末向前回探最近可用 asset-report。
+   * legacy YTD 基期：按有效数据日期所在年份，从上一年末向前回探最近可用 asset-report。
    * 只读必要窗口（最多 31 天），不存在时返回 null 由页面显示 —，不补 0。
    */
   async getYtdBase(day: string): Promise<ZkfinDailyRow | null> {
     if (!this.legacy) return null
-    const year = day.slice(0, 4)
+    const effectiveIso = await this.resolveLegacyDataDate(day)
+    const year = effectiveIso.slice(0, 4)
     let cursor = shiftCompactDate(`${year}0101`, -1)
     for (let step = 0; step < 31 && cursor; step += 1) {
       const asset = await this.readLegacyAssetReport(cursor)
@@ -223,7 +291,11 @@ export class ZkfinDataRepository {
 
   async getDebts(day: string): Promise<ZkfinDebt[]> {
     if (this.legacy) {
-      const text = await this.firstText(this.legacyDebtUrls(day).map((url) => this.legacyUrl(url)))
+      const effectiveIso = await this.resolveLegacyDataDate(day)
+      const effectiveDay = compactFromIso(effectiveIso)
+      const text = await this.firstText(
+        this.legacyDebtUrls(effectiveDay).map((url) => this.legacyUrl(url)),
+      )
       if (text === null) return []
       return parseLegacyDebtRows(parseCsv(text))
     }
@@ -233,13 +305,14 @@ export class ZkfinDataRepository {
 
   async getRiskWarnings(day: string): Promise<ZkfinRiskWarning[]> {
     if (this.legacy) {
-      const dotted = dottedDay(day)
+      // 风险文件按数据业务日期命名，快照复用目录日（如 20261218 复用 12-17）需对齐。
+      const iso = await this.resolveLegacyDataDate(day)
+      const dotted = dottedDay(compactFromIso(iso))
       const base = 'daily_report'
       const [first, second] = await Promise.all([
         this.text(this.legacyUrl(`${base}/risk_warnings_${dotted}.md`)),
         this.text(this.legacyUrl(`${base}/risk_warnings_part2_${dotted}.md`)),
       ])
-      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
       return dedupeLegacyRisks([
         ...parseLegacyRiskRows(parseMarkdownTable(first), iso, 1),
         ...parseLegacyRiskRows(parseMarkdownTable(second), iso, 2),
@@ -249,29 +322,47 @@ export class ZkfinDataRepository {
     return parseRiskWarningRows(rows)
   }
 
+  private legacyProbeFetch(relativePath: string, cacheBust: boolean, signal?: AbortSignal) {
+    const url = this.legacyUrl(relativePath)
+    return this.client.fetchTextWithStatus(
+      cacheBust ? `${url}?t=${Date.now()}` : url,
+      signal,
+      { bypassCache: true },
+    )
+  }
+
   /** 无 catalog 时只探测所选日期的文件，不请求汇总 CSV、不扫描目录。 */
   async getSelectedDayProbe(day: string, cacheBust = false, signal?: AbortSignal) {
-    const names = [
+    const assetResult = await this.legacyProbeFetch(
       this.legacyDayFile(day, 'daily-asset-report.md'),
-      this.legacyDayFile(day, 'daily-total-assets.md'),
-      this.legacyDayFile(day, 'daily-product-positions.md'),
-      `daily_report/risk_warnings_${dottedDay(day)}.md`,
-      `daily_report/risk_warnings_part2_${dottedDay(day)}.md`,
-      ...this.legacyDebtUrls(day),
-    ]
-    const results = await Promise.all(names.map((name) => {
-      const url = this.legacyUrl(name)
-      return this.client.fetchTextWithStatus(
-        cacheBust ? `${url}?t=${Date.now()}` : url,
-        signal,
-      )
-    }))
-    if (results.some((result) => result.status === 'error')) {
+      cacheBust,
+      signal,
+    )
+    if (assetResult.status === 'error') {
       // 任一 5xx/网络错误都不按缺失处理，本轮静默跳过，下一轮重试。
       return { text: null, status: 'error' as const }
     }
+    let effectiveDay = day
+    if (assetResult.status === 'ok' && assetResult.text) {
+      const latest = parseLegacyAssetReport(parseMarkdownTable(assetResult.text))
+        .sort((a, b) => b.date.localeCompare(a.date))[0]
+      if (latest?.date) effectiveDay = compactFromIso(latest.date)
+    }
+    const names = [
+      this.legacyDayFile(day, 'daily-total-assets.md'),
+      this.legacyDayFile(day, 'daily-product-positions.md'),
+      `daily_report/risk_warnings_${dottedDay(effectiveDay)}.md`,
+      `daily_report/risk_warnings_part2_${dottedDay(effectiveDay)}.md`,
+      ...this.legacyDebtUrls(effectiveDay),
+    ]
+    const results = await Promise.all(names.map((name) =>
+      this.legacyProbeFetch(name, cacheBust, signal)))
+    const all = [assetResult, ...results]
+    if (all.some((result) => result.status === 'error')) {
+      return { text: null, status: 'error' as const }
+    }
     return {
-      text: results.map((result) => `${result.status}:${result.text ?? ''}`).join('\n'),
+      text: all.map((result) => `${result.status}:${result.text ?? ''}`).join('\n'),
       status: 'ok' as const,
     }
   }

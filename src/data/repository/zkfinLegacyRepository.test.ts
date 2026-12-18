@@ -153,12 +153,14 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     expect(rows.map((row) => row.date)).toEqual(['2026-12-16', '2026-12-17'])
     expect(rows[0].netAssetsChange).toBeNull()
     expect(rows[1].netAssetsChange).toBe(0)
+    expect(rows[1].sourceDay).toBe('20261217')
     const requested = fetchTextWithStatus.mock.calls.map(([url]) => url)
     expect(requested.every((url) => !url.includes('catalog'))).toBe(true)
-    // 7 日区间 + 1 个基期日，共 8 个明确日期文件。
-    expect(requested).toHaveLength(8)
+    // 7 日窗口 7 个目录 + 所选目录；基期缺文件时再回探 7 天，共 15 个明确资产文件。
+    expect(requested).toHaveLength(15)
     expect(requested).toContain('/zk/portfolios/202612/20261210/daily-asset-report.md')
     expect(requested).toContain('/zk/portfolios/202612/20261217/daily-asset-report.md')
+    expect(requested).toContain('/zk/portfolios/202612/20261203/daily-asset-report.md')
   })
 
   it('目录日与表内数据日期不同时，同一业务日期保留较晚目录快照', async () => {
@@ -175,10 +177,62 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     const rows = await repo.getAssetRange('20261218', 7)
     expect(rows).toHaveLength(1)
     expect(rows[0].totalAssets).toBe(1250)
+    expect(rows[0].sourceDay).toBe('20261218')
     expect(rows[0].netAssetsChange).toBeNull()
   })
 
-  it('YTD 基期回探上年末最近可用日，缺失跳过且不补 0', async () => {
+  it('表内日期早于目录日时以有效数据日期为锚点，7/30/90 基期可覆盖', async () => {
+    const assetFor = (iso: string, total: string) =>
+      ASSET_MD.replace('2026-12-17', iso).replace('1,200', total)
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      const match = /portfolios\/(\d{6})\/(\d{8})\/daily-asset-report\.md$/.exec(url)
+      if (!match) return { text: null, status: 'missing' as const }
+      // 目录日 = 数据日期 + 1，模拟早间同步复用前一日数据。
+      const dirDay = match[2]
+      const cursor = Number(dirDay.slice(6, 8))
+      const monthEnd = dirDay.slice(0, 6) === '202612'
+        ? cursor - 1
+        : cursor - 1
+      const iso = `2026-12-${String(monthEnd).padStart(2, '0')}`
+      if (cursor < 11) return { text: null, status: 'missing' as const }
+      return { text: assetFor(iso, '1,200'), status: 'ok' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const rows = await repo.getAssetRange('20261218', 7)
+    expect(rows.map((row) => row.date)).toEqual([
+      '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13',
+      '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17',
+    ])
+    expect(rows.at(-1)?.sourceDay).toBe('20261218')
+    expect(rows[0].sourceDay).toBe('20261211')
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(8)
+  })
+
+  it('基期日缺文件时向前回探到最近可用点，不补 0', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      const match = /portfolios\/202612\/(202612\d{2})\/daily-asset-report\.md$/.exec(url)
+      if (!match) return { text: null, status: 'missing' as const }
+      const dirDay = match[1]
+      if (dirDay === '20261210') return { text: null, status: 'missing' as const }
+      return {
+        text: ASSET_MD.replace('2026-12-17', `2026-12-${dirDay.slice(6, 8)}`),
+        status: 'ok' as const,
+      }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const rows = await repo.getAssetRange('20261217', 7)
+    expect(rows.map((row) => row.date)).toEqual([
+      '2026-12-09', '2026-12-11', '2026-12-12', '2026-12-13',
+      '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17',
+    ])
+    expect(rows[0].netAssetsChange).toBeNull()
+    const requested = fetchTextWithStatus.mock.calls.map(([url]) => url)
+    expect(requested).toContain('/zk/portfolios/202612/20261210/daily-asset-report.md')
+    expect(requested).toContain('/zk/portfolios/202612/20261209/daily-asset-report.md')
+    expect(requested).toHaveLength(9)
+  })
+
+  it('YTD 基期按有效数据日期年份回探上年末最近可用日，缺失跳过且不补 0', async () => {
     const fetchTextWithStatus = vi.fn(async (url: string) => {
       if (url.endsWith('20251230/daily-asset-report.md')) {
         return {
@@ -192,6 +246,7 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     const base = await repo.getYtdBase('20261217')
     expect(base?.date).toBe('2025-12-30')
     expect(fetchTextWithStatus.mock.calls.map(([url]) => url)).toEqual([
+      '/zk/portfolios/202612/20261217/daily-asset-report.md',
       '/zk/portfolios/202512/20251231/daily-asset-report.md',
       '/zk/portfolios/202512/20251230/daily-asset-report.md',
     ])
@@ -201,11 +256,52 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     const fetchTextWithStatus = vi.fn(async () => ({ text: null, status: 'missing' as const }))
     const repo = legacyRepository(client({ fetchTextWithStatus }))
     await expect(repo.getYtdBase('20261217')).resolves.toBeNull()
-    expect(fetchTextWithStatus).toHaveBeenCalledTimes(31)
+    // 先解析所选目录有效业务日期（1 次），再回探 31 天。
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(32)
+  })
+
+  it('快照复用目录按有效数据日期读取风险与负债，保持与资产日期一致', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.includes('/20261218/daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      if (url.includes('/20261218/daily-total-assets.md')) return { text: TOTAL_MD, status: 'ok' as const }
+      if (url.includes('/20261218/daily-product-positions.md')) return { text: PRODUCT_MD, status: 'ok' as const }
+      if (url.endsWith('risk_warnings_2026_12_17.md')) return { text: RISK_MD, status: 'ok' as const }
+      if (url.endsWith('digital_project_utc_2026_12_17.csv')) return { text: DEBT_CSV, status: 'ok' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const bundle = await repo.getDayBundle('20261218')
+    expect(bundle.asset?.date).toBe('2026-12-17')
+    expect(bundle.risks).toHaveLength(2)
+    expect(bundle.risks[0].date).toBe('2026-12-17')
+    expect(bundle.debts).toHaveLength(1)
+    expect(bundle.debts[0].date).toBe('2026-12-17')
+    const urls = fetchTextWithStatus.mock.calls.map(([url]) => url)
+    expect(urls.some((url) => url.includes('risk_warnings_2026_12_17.md'))).toBe(true)
+    expect(urls.some((url) => url.includes('digital_project_utc_2026_12_17.csv'))).toBe(true)
+    expect(urls.some((url) => url.includes('2026_12_18'))).toBe(false)
+  })
+
+  it('D 卡核心资产读取不依赖 total-assets，币种文件故障不影响资产行', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      if (url.endsWith('daily-total-assets.md')) return { text: null, status: 'error' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const core = await repo.getAssetReport('20261217', { withCurrency: false })
+    expect(core).toMatchObject({ totalAssets: 1200, netAssets: 800, totalDebts: 400 })
+    expect(fetchTextWithStatus.mock.calls.map(([url]) => url)).toEqual([
+      '/zk/portfolios/202612/20261217/daily-asset-report.md',
+    ])
+    await expect(repo.getAssetReport('20261217')).rejects.toThrow('zkfin 数据读取失败')
   })
 
   it('所选日期探针只请求当日读取涉及的稳定文件，网络错误返回 error 而非空', async () => {
-    const fetchTextWithStatus = vi.fn(async () => ({ text: null, status: 'error' as const }))
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      return { text: null, status: 'error' as const }
+    })
     const repo = legacyRepository(client({ fetchTextWithStatus }))
     const probe = await repo.getSelectedDayProbe('20261217', false)
     expect(probe.status).toBe('error')
@@ -218,6 +314,8 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
       '/zk/debts/202612/digital_project_utc_2026_12_17.csv',
       '/zk/debts/digital_project_utc_2026_12_17.csv',
     ])
+    const calls = fetchTextWithStatus.mock.calls as unknown as Array<[string, AbortSignal?, { bypassCache?: boolean }?]>
+    expect(calls.every(([, , options]) => options?.bypassCache === true)).toBe(true)
   })
 
   it('所选日期不存在时探针返回非空指纹，持续轮询等待文件出现', async () => {
