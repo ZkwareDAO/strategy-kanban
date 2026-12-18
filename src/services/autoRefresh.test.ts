@@ -48,6 +48,8 @@ describe('AutoRefreshScheduler', () => {
     })
     scheduler.start()
     await flush()
+    scheduler.resetBaseline()
+    await flush()
     expect(probe).not.toHaveBeenCalled()
   })
 
@@ -129,20 +131,43 @@ describe('AutoRefreshScheduler', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('resetBaseline 后下一轮只建立新日期基线，不触发多余重载', async () => {
+  it('resetBaseline 立即探测建立新日期基线，不触发多余重载', async () => {
     const probe = vi.fn(async () => 'date-17:files')
     const onChange = vi.fn(async () => {})
     scheduler = new AutoRefreshScheduler({ probe, onChange, intervalMs: 30000 })
     scheduler.start()
     await flush()
+    expect(probe).toHaveBeenCalledTimes(1)
     expect(onChange).not.toHaveBeenCalled()
 
     probe.mockResolvedValue('date-18:files')
     scheduler.resetBaseline()
+    await flush()
+    // 立即建立新日期基线，不等下一个 30 秒定时器。
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(onChange).not.toHaveBeenCalled()
+
     await vi.advanceTimersByTimeAsync(30000)
+    expect(probe).toHaveBeenCalledTimes(3)
     expect(onChange).not.toHaveBeenCalled()
 
     probe.mockResolvedValue('date-18:files-changed')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('resetBaseline 后文件在下次定时探测前出现，下一次探针触发一次重载', async () => {
+    const probe = vi.fn(async () => 'missing:files')
+    const onChange = vi.fn(async () => {})
+    scheduler = new AutoRefreshScheduler({ probe, onChange, intervalMs: 30000 })
+    scheduler.start()
+    await flush()
+    scheduler.resetBaseline()
+    await flush()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(onChange).not.toHaveBeenCalled()
+
+    probe.mockResolvedValue('ok:files-appeared')
     await vi.advanceTimersByTimeAsync(30000)
     expect(onChange).toHaveBeenCalledTimes(1)
   })

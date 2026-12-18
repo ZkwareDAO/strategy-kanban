@@ -62,6 +62,38 @@ function compactFromIso(date: string): string {
   return date.replace(/-/g, '')
 }
 
+function abortError(): Error {
+  if (typeof DOMException !== 'undefined') return new DOMException('Aborted', 'AbortError')
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function isAbortError(reason: unknown): boolean {
+  return typeof reason === 'object' && reason !== null &&
+    (reason as { name?: string }).name === 'AbortError'
+}
+
+/** 让共享 Promise 在调用方 signal abort 时立即结束，避免被其他调用方的网络等待拖住。 */
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(abortError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (reason) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(reason)
+      },
+    )
+  })
+}
+
 /** legacy 相邻基期缺文件时，最多再向前回探的天数。 */
 const LEGACY_BASE_BACKFILL_DAYS = 7
 
@@ -70,6 +102,8 @@ export class ZkfinDataRepository {
   private readonly client: HttpClient
   private readonly legacy: boolean
   private readonly legacyAssetPromises = new Map<string, Promise<ZkfinDailyRow | null>>()
+  private readonly legacyAssetCache = new Map<string, ZkfinDailyRow>()
+  private legacyEpoch = 0
 
   constructor(config: DatasourceConfig = datasourceConfig, client: HttpClient = http) {
     this.config = config
@@ -89,6 +123,8 @@ export class ZkfinDataRepository {
 
   clearCache(): void {
     this.client.clearCache()
+    this.legacyEpoch += 1
+    this.legacyAssetCache.clear()
     this.legacyAssetPromises.clear()
   }
 
@@ -99,7 +135,9 @@ export class ZkfinDataRepository {
   }
 
   private async text(url: string, signal?: AbortSignal): Promise<string | null> {
-    const result = await this.client.fetchTextWithStatus(url, signal)
+    if (signal?.aborted) throw abortError()
+    const result = await raceAbort(this.client.fetchTextWithStatus(url, signal), signal)
+    if (signal?.aborted) throw abortError()
     if (result.status === 'error') throw new Error(`zkfin 数据读取失败：${url}`)
     return result.text
   }
@@ -152,29 +190,51 @@ export class ZkfinDataRepository {
     return parseDailySummaryRows(rows)
   }
 
-  private readLegacyAssetReport(day: string): Promise<ZkfinDailyRow | null> {
-    let pending = this.legacyAssetPromises.get(day)
-    if (!pending) {
-      pending = (async () => {
-        const markdown = await this.text(
-          this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')),
-        )
-        const rows = parseLegacyAssetReport(parseMarkdownTable(markdown))
-        const latest = rows.sort((a, b) => b.date.localeCompare(a.date))[0]
-        return latest ? { ...latest, sourceDay: day } : null
-      })().catch((reason) => {
+  private async readLegacyAssetReport(
+    day: string,
+    signal?: AbortSignal,
+  ): Promise<ZkfinDailyRow | null> {
+    if (signal?.aborted) throw abortError()
+    const cached = this.legacyAssetCache.get(day)
+    if (cached) return cached
+    const pending = this.legacyAssetPromises.get(day)
+    if (pending) return raceAbort(pending, signal)
+    const epoch = this.legacyEpoch
+    const request = (async () => {
+      const markdown = await this.text(
+        this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')),
+        signal,
+      )
+      const rows = parseLegacyAssetReport(parseMarkdownTable(markdown))
+      const latest = rows.sort((a, b) => b.date.localeCompare(a.date))[0]
+      const asset = latest ? { ...latest, sourceDay: day } : null
+      // 只缓存非空结果；404/空文本不缓存，文件同步出现后无需 clearCache 也能识别。
+      if (asset && epoch === this.legacyEpoch) this.legacyAssetCache.set(day, asset)
+      return asset
+    })()
+    this.legacyAssetPromises.set(day, request)
+    const cleanup = () => {
+      if (this.legacyAssetPromises.get(day) === request) {
         this.legacyAssetPromises.delete(day)
-        throw reason
-      })
-      this.legacyAssetPromises.set(day, pending)
+      }
     }
-    return pending
+    // 保留 in-flight 去重：请求结束后（无论成败/缺失）立即移除，不保留负缓存。
+    void request.then(cleanup, cleanup)
+    return raceAbort(request, signal)
   }
 
-  /** 以所选目录 asset-report 的表内最大业务日期为有效数据日期；缺失时退回目录日。 */
-  private async resolveLegacyDataDate(day: string): Promise<string> {
-    const asset = await this.readLegacyAssetReport(day)
-    return asset?.date ?? isoFromCompact(day)
+  /**
+   * 以所选目录 asset-report 的表内最大业务日期为有效数据日期；缺失时退回目录日。
+   * asset-report 网络/5xx 不连带阻断风险与负债：降级用目录日，资产块仍显式报错。
+   */
+  private async resolveLegacyDataDate(day: string, signal?: AbortSignal): Promise<string> {
+    try {
+      const asset = await this.readLegacyAssetReport(day, signal)
+      return asset?.date ?? isoFromCompact(day)
+    } catch (reason) {
+      if (signal?.aborted || isAbortError(reason)) throw reason
+      return isoFromCompact(day)
+    }
   }
 
   async getAssetReport(
@@ -203,10 +263,16 @@ export class ZkfinDataRepository {
    * 锚点为所选目录 asset-report 的表内最大业务日期（目录日可能晚于表内 Date），
    * 向前取满 days 天；若目标基期日缺文件，再逐日回探最多 7 天直至遇到最近可用点。
    */
-  async getAssetRange(endDay: string, days: 7 | 30 | 90): Promise<ZkfinDailyRow[]> {
+  async getAssetRange(
+    endDay: string,
+    days: 7 | 30 | 90,
+    signal?: AbortSignal,
+  ): Promise<ZkfinDailyRow[]> {
     if (!this.legacy) return this.getDailySummaries()
-    const selected = await this.readLegacyAssetReport(endDay)
+    if (signal?.aborted) throw abortError()
+    const selected = await this.readLegacyAssetReport(endDay, signal)
     if (!selected) return []
+    if (signal?.aborted) throw abortError()
     const targetBaseIso = isoFromCompact(
       shiftCompactDate(compactFromIso(selected.date), -days),
     )
@@ -220,13 +286,16 @@ export class ZkfinDataRepository {
     collect(selected)
     let cursor = shiftCompactDate(endDay, -1)
     const fetchDirs = async (count: number) => {
+      if (signal?.aborted) throw abortError()
       const dirs: string[] = []
       for (let index = 0; index < count && cursor; index += 1) {
         dirs.push(cursor)
         cursor = shiftCompactDate(cursor, -1)
       }
       if (dirs.length === 0) return
-      const assets = await mapWithConcurrency(dirs, 6, (dir) => this.readLegacyAssetReport(dir))
+      const assets = await mapWithConcurrency(dirs, 6, (dir) =>
+        this.readLegacyAssetReport(dir, signal))
+      if (signal?.aborted) throw abortError()
       assets.forEach(collect)
     }
     await fetchDirs(days)
@@ -237,6 +306,7 @@ export class ZkfinDataRepository {
     ) {
       await fetchDirs(1)
     }
+    if (signal?.aborted) throw abortError()
     const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
     return points.map((asset, index) => applyPreviousAsset(
       asset,
@@ -248,13 +318,15 @@ export class ZkfinDataRepository {
    * legacy YTD 基期：按有效数据日期所在年份，从上一年末向前回探最近可用 asset-report。
    * 只读必要窗口（最多 31 天），不存在时返回 null 由页面显示 —，不补 0。
    */
-  async getYtdBase(day: string): Promise<ZkfinDailyRow | null> {
+  async getYtdBase(day: string, signal?: AbortSignal): Promise<ZkfinDailyRow | null> {
     if (!this.legacy) return null
-    const effectiveIso = await this.resolveLegacyDataDate(day)
+    if (signal?.aborted) throw abortError()
+    const effectiveIso = await this.resolveLegacyDataDate(day, signal)
     const year = effectiveIso.slice(0, 4)
     let cursor = shiftCompactDate(`${year}0101`, -1)
     for (let step = 0; step < 31 && cursor; step += 1) {
-      const asset = await this.readLegacyAssetReport(cursor)
+      if (signal?.aborted) throw abortError()
+      const asset = await this.readLegacyAssetReport(cursor, signal)
       if (asset) return asset
       cursor = shiftCompactDate(cursor, -1)
     }

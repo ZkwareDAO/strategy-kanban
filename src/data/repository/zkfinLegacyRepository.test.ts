@@ -282,6 +282,84 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     expect(urls.some((url) => url.includes('2026_12_18'))).toBe(false)
   })
 
+  it('缺失 asset-report 不做负缓存，文件出现后无需 clearCache 即可读取', async () => {
+    let present = false
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        return present
+          ? { text: ASSET_MD, status: 'ok' as const }
+          : { text: null, status: 'missing' as const }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    expect(await repo.getAssetReport('20261217', { withCurrency: false })).toBeNull()
+    expect(await repo.getAssetRange('20261217', 7)).toEqual([])
+    present = true
+    const asset = await repo.getAssetReport('20261217', { withCurrency: false })
+    expect(asset).toMatchObject({ date: '2026-12-17', totalAssets: 1200 })
+    const rows = await repo.getAssetRange('20261217', 7)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].totalAssets).toBe(1200)
+  })
+
+  it('同一缺失 asset-report 的并发请求仍共享 in-flight，只发一次请求', async () => {
+    let release: (value: { text: null; status: 'missing' }) => void = () => {}
+    const fetchTextWithStatus = vi.fn(() => new Promise<{ text: null; status: 'missing' }>((resolve) => {
+      release = resolve
+    }))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const first = repo.getAssetReport('20261217', { withCurrency: false })
+    const second = repo.getAssetReport('20261217', { withCurrency: false })
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
+    release({ text: null, status: 'missing' })
+    await expect(first).resolves.toBeNull()
+    await expect(second).resolves.toBeNull()
+  })
+
+  it('asset-report 5xx 时风险/负债降级按目录日读取，资产块仍显式报错', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: null, status: 'error' as const }
+      if (url.endsWith('risk_warnings_2026_12_17.md')) return { text: RISK_MD, status: 'ok' as const }
+      if (url.endsWith('digital_project_utc_2026_12_17.csv')) return { text: DEBT_CSV, status: 'ok' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const bundle = await repo.getDayBundle('20261217')
+    expect(bundle.asset).toBeNull()
+    expect(bundle.errors?.asset).toContain('zkfin 数据读取失败')
+    expect(bundle.risks).toHaveLength(2)
+    expect(bundle.debts).toHaveLength(1)
+    expect(bundle.errors?.risks).toBeUndefined()
+    expect(bundle.errors?.debts).toBeUndefined()
+  })
+
+  it('getAssetRange/getYtdBase 透传 AbortSignal，abort 后立即静默失败', async () => {
+    const fetchTextWithStatus = vi.fn((url: string, signal?: AbortSignal) =>
+      new Promise<{ text: string | null; status: 'error' }>((resolve) => {
+        const finish = () => resolve({ text: null, status: 'error' })
+        if (signal?.aborted) finish()
+        else signal?.addEventListener('abort', finish, { once: true })
+      }))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+
+    const rangeController = new AbortController()
+    const rangePromise = repo.getAssetRange('20261217', 90, rangeController.signal)
+    await Promise.resolve()
+    rangeController.abort()
+    await expect(rangePromise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchTextWithStatus.mock.calls[0][1]).toBe(rangeController.signal)
+    // selected 目录即被取消，不会继续扇出 90 个目录请求。
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
+
+    const ytdController = new AbortController()
+    const ytdPromise = repo.getYtdBase('20261217', ytdController.signal)
+    await Promise.resolve()
+    ytdController.abort()
+    await expect(ytdPromise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchTextWithStatus.mock.calls.at(-1)?.[1]).toBe(ytdController.signal)
+  })
+
   it('D 卡核心资产读取不依赖 total-assets，币种文件故障不影响资产行', async () => {
     const fetchTextWithStatus = vi.fn(async (url: string) => {
       if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }

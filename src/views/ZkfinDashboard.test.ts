@@ -157,8 +157,10 @@ describe('ZkfinDashboard 刷新与日期', () => {
     expect(repository.getCatalog).not.toHaveBeenCalled()
     expect(repository.getDailySummaries).not.toHaveBeenCalled()
     expect(repository.getDayBundle).toHaveBeenCalledWith('20261217')
-    expect(repository.getAssetRange).toHaveBeenCalledWith('20261217', 90)
-    expect(repository.getYtdBase).toHaveBeenCalledWith('20261217')
+    expect(repository.getAssetRange).toHaveBeenCalledWith(
+      '20261217', 90, expect.any(AbortSignal),
+    )
+    expect(repository.getYtdBase).toHaveBeenCalledWith('20261217', expect.any(AbortSignal))
     expect(wrapper.text()).not.toContain('最新数据')
     expect(wrapper.text()).toContain('数据日期：2026-12-17')
 
@@ -232,6 +234,58 @@ describe('ZkfinDashboard 刷新与日期', () => {
     await router.push('/zkfin?date=20261216')
     await flushPromises()
     expect(controller.resetBaseline.mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('legacy 快速切日期时 abort 旧区间请求，abort 静默忽略', async () => {
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    const current = assetRow()
+    repository.getDayBundle.mockResolvedValue({
+      asset: current, summary: null, analysis: null, risks: [], portfolios: [], debts: [], errors: {},
+    })
+    let firstSignal: AbortSignal | undefined
+    repository.getAssetRange
+      .mockImplementationOnce((_day: string, _days: number, signal?: AbortSignal) => {
+        firstSignal = signal
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }, { once: true })
+        })
+      })
+      .mockResolvedValueOnce([current])
+    repository.getYtdBase.mockResolvedValue(null)
+    const { wrapper, router } = await mountPage('/zkfin?date=20261217')
+    expect(firstSignal).toBeDefined()
+
+    await router.push('/zkfin?date=20261216')
+    await flushPromises()
+    await flushPromises()
+
+    expect(firstSignal?.aborted).toBe(true)
+    const overview = wrapper.findComponent({ name: 'AssetOverview' })
+    expect(overview.props('seriesError')).toBe('')
+    expect(overview.props('rows')).toHaveLength(1)
+    expect(repository.getAssetRange).toHaveBeenCalledTimes(2)
+  })
+
+  it('legacy 卸载时 abort 进行中的区间请求', async () => {
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    repository.getDayBundle.mockResolvedValue({
+      asset: assetRow(), summary: null, analysis: null, risks: [], portfolios: [], debts: [], errors: {},
+    })
+    let captured: AbortSignal | undefined
+    repository.getAssetRange.mockImplementationOnce((_day: string, _days: number, signal?: AbortSignal) => {
+      captured = signal
+      return new Promise(() => {})
+    })
+    repository.getYtdBase.mockResolvedValue(null)
+    const { wrapper } = await mountPage('/zkfin?date=20261217')
+    expect(captured).toBeDefined()
+    wrapper.unmount()
+    wrappers.pop()
+    expect(captured?.aborted).toBe(true)
   })
 
   it('legacy 源无当日文件时展示明确空态且不提示 catalog', async () => {

@@ -111,13 +111,19 @@ export class AutoRefreshScheduler {
     this.setStatus('off')
   }
 
-  /** 日期切换后丢弃指纹与在途探针，下一轮只建立新基线，避免一次多余重载。 */
+  /**
+   * 日期切换/页面加载后重置基线：丢弃旧指纹与在途探针，并立即探测一次建立当前内容基线。
+   * 立即探测不触发 onChange，避免多余重载；之后的定时探针即可捕获新出现的文件。
+   */
   resetBaseline() {
     this.fingerprint = null
     this.probeSequence += 1
     this.probing = false
     this.controller?.abort()
     this.controller = null
+    if (this.status === 'on' && this.visibility() === 'visible') {
+      void this.probe()
+    }
   }
 
   async probe(): Promise<void> {

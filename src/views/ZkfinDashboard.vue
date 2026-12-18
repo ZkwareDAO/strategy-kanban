@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DateStepper from '@/components/common/DateStepper.vue'
 import AssetOverview from '@/components/zkfin/AssetOverview.vue'
@@ -31,6 +31,7 @@ const ytdError = ref('')
 const previousPortfolios = ref<ZkfinPortfolio[]>([])
 let resetProbeBaseline = () => {}
 let seriesSequence = 0
+let seriesController: AbortController | null = null
 const loading = ref(false)
 const loaded = ref(false)
 const baseError = ref('')
@@ -175,14 +176,25 @@ function errorText(reason: unknown, fallback: string): string {
 /** 区间表始终读取 90 日+基期序列；趋势 7/30/90 按钮只做本地筛选，与区间表解耦。 */
 async function loadSeries() {
   if (!legacy || !selectedDate.value) return
+  seriesController?.abort()
+  const controller = new AbortController()
+  seriesController = controller
+  const signal = controller.signal
   const sequence = ++seriesSequence
   const day = selectedDate.value
   seriesLoading.value = true
   const [rangeResult, ytdResult] = await Promise.allSettled([
-    zkfinRepository.getAssetRange(day, 90),
-    zkfinRepository.getYtdBase(day),
+    zkfinRepository.getAssetRange(day, 90, signal),
+    zkfinRepository.getYtdBase(day, signal),
   ])
-  if (sequence !== seriesSequence || day !== selectedDate.value) return
+  if (sequence !== seriesSequence || day !== selectedDate.value || signal.aborted) {
+    if (seriesController === controller) {
+      seriesController = null
+      seriesLoading.value = false
+    }
+    return
+  }
+  seriesController = null
   seriesLoading.value = false
   if (rangeResult.status === 'fulfilled') {
     series.value = rangeResult.value
@@ -296,6 +308,12 @@ const autoRefreshController = useAutoRefresh(
   enabled,
 )
 resetProbeBaseline = autoRefreshController.resetBaseline
+
+onBeforeUnmount(() => {
+  seriesSequence += 1
+  seriesController?.abort()
+  seriesController = null
+})
 
 onMounted(async () => {
   if (!enabled) {
