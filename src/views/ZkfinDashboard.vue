@@ -10,7 +10,7 @@ import { useAppStore } from '@/stores/app'
 import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
 import { useAutoRefresh } from '@/services/autoRefresh'
 import { compactToIso, isoToCompact } from '@/services/zkfinDashboard'
-import type { ZkfinDailyRow, ZkfinDayBundle } from '@/models/zkfin'
+import type { ZkfinDailyRow, ZkfinDayBundle, ZkfinPortfolio } from '@/models/zkfin'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,7 +30,7 @@ const bundle = ref<ZkfinDayBundle>({
   portfolios: [],
   debts: [],
 })
-const previousPortfolios = ref([])
+const previousPortfolios = ref<ZkfinPortfolio[]>([])
 let requestSequence = 0
 
 const currentIso = computed(() => selectedDate.value ? compactToIso(selectedDate.value) : '')
@@ -78,7 +78,7 @@ async function loadDay(showLoading = true, clearCache = false) {
       zkfinRepository.getDayBundle(day),
       Promise.resolve(rows.value.filter((row) => row.date < iso).at(-1) ?? null),
     ])
-    let beforePortfolios = []
+    let beforePortfolios: ZkfinPortfolio[] = []
     if (previousRows) {
       beforePortfolios = await zkfinRepository.getPortfolios(isoToCompact(previousRows.date))
     }
@@ -144,7 +144,7 @@ watch(() => refreshBus.zkfinVersion, (value, previous) => {
 
 useAutoRefresh(
   'zkfin',
-  () => zkfinRepository.getCatalogText(true),
+  () => zkfinRepository.getCatalogProbe(true),
   async () => {
     zkfinRepository.clearCache()
     notifyDomainChange('zkfin')

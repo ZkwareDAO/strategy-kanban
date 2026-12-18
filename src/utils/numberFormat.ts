@@ -33,7 +33,7 @@ export function formatPct(value: number | null | undefined, signed = false): str
   return `${prefix}${(value * 100).toFixed(2)}%`
 }
 
-export function trendClass(value: number | null | undefined): string {
+export function trendClass(value: number | null | undefined): 'positive' | 'negative' | 'neutral' {
   if (!value) return 'neutral'
   return value > 0 ? 'positive' : 'negative'
 }

@@ -4,7 +4,7 @@ import { toCsv } from './frontendV2.mjs'
 
 const DAY_MS = 86400000
 const round = (value) => Number(value.toFixed(2))
-const pct = (current, previous) => previous === 0 ? null : round((current - previous) / Math.abs(previous))
+const pct = (current, previous) => previous === 0 ? null : Number(((current - previous) / Math.abs(previous)).toFixed(6))
 
 const DAILY_HEADER = [
   'date', 'total_assets', 'net_assets', 'total_debts',

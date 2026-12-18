@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import type { RouteLocationRaw } from 'vue-router'
 import type { DashboardCard } from '@/services/dailyDashboard'
 
 defineProps<{
   title: string
   card: DashboardCard<unknown>
-  linkTo?: string
+  linkTo?: RouteLocationRaw
   linkText?: string
   updatedAt?: string
 }>()

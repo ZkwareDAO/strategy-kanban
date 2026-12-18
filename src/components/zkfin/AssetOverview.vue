@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
 import type { ZkfinDailyRow, ZkfinSummary } from '@/models/zkfin'
 import {
@@ -55,7 +56,7 @@ const rangeRows = computed(() => ranges.map((range) => {
 }))
 
 const trendRows = computed(() => filterTrendRows(props.rows, props.currentDate, trendDays.value))
-const trendOption = computed(() => ({
+const trendOption = computed<EChartsOption>(() => ({
   color: ['#2563eb', '#dc2626', '#059669'],
   tooltip: { trigger: 'axis' },
   legend: { top: 0, right: 8, data: ['总资产', '净资产', '总负债'] },
@@ -79,7 +80,7 @@ const trendOption = computed(() => ({
 }))
 
 const currencies = computed(() => buildCurrencyBreakdown(props.summary, props.current))
-const currencyOption = computed(() => ({
+const currencyOption = computed<EChartsOption>(() => ({
   tooltip: { trigger: 'item', formatter: '{b}: {c} U ({d}%)' },
   legend: { bottom: 0 },
   series: [{
@@ -88,9 +89,9 @@ const currencyOption = computed(() => ({
     center: ['50%', '44%'],
     avoidLabelOverlap: true,
     label: { show: false },
-    data: currencies.value
-      .filter((item) => item.valueUsdt !== null)
-      .map((item) => ({ name: item.currency.toUpperCase(), value: item.valueUsdt })),
+    data: currencies.value.flatMap((item) => item.valueUsdt === null
+      ? []
+      : [{ name: item.currency.toUpperCase(), value: item.valueUsdt }]),
   }],
 }))
 </script>

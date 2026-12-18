@@ -9,10 +9,10 @@ import type { Data, Layout, Config } from 'plotly.js-dist-min'
 import {
   createIndicators,
   type IndicatorType,
-  type KlinePoint,
   type IndicatorResult,
   INDICATOR_COLORS,
 } from '@/indicators'
+import type { KlinePoint } from '@/models/kline'
 import { getStrategyMeta, strategyMeta } from '@/api/strategyMeta'
 import type { BacktestSignal } from '@/models/backtest'
 import type { ChartSignalPoint } from '@/models/detail'
@@ -608,7 +608,12 @@ function renderChart() {
 
   // 添加点击事件监听
   if (chartContainer.value) {
-    chartContainer.value.on('plotly_click', (eventData: { points: Array<{ curveNumber: number; pointNumber: number; x: string; y: number }> }) => {
+    const plotElement = chartContainer.value as HTMLDivElement & {
+      on(event: 'plotly_click', handler: (eventData: {
+        points: Array<{ curveNumber: number; pointNumber: number; x: string; y: number }>
+      }) => void): void
+    }
+    plotElement.on('plotly_click', (eventData) => {
       if (!eventData.points || eventData.points.length === 0) return
 
       // curveNumber 对应 traces 数组中的索引：

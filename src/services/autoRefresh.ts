@@ -1,11 +1,12 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { datasourceConfig } from '@/data/config'
+import type { TextFetchResult } from '@/data/http'
 import { refreshBus, type RefreshDomain } from './refreshBus'
 
 export type AutoRefreshStatus = 'on' | 'off' | 'paused' | 'unavailable'
 
 export interface AutoRefreshOptions {
-  probe: () => Promise<string | null>
+  probe: () => Promise<string | null | TextFetchResult>
   onChange: () => void | Promise<void>
   intervalMs: number
   enabled?: boolean
@@ -109,8 +110,10 @@ export class AutoRefreshScheduler {
     const sequence = ++this.probeSequence
     this.probing = true
     try {
-      const text = await this.options.probe()
+      const result = await this.options.probe()
       if (epoch !== this.epoch || sequence !== this.probeSequence) return
+      if (typeof result === 'object' && result !== null && result.status === 'error') return
+      const text = typeof result === 'object' && result !== null ? result.text : result
       this.options.onProbe?.()
       if (text === null || text.trim() === '') {
         this.unavailable = true
@@ -134,7 +137,7 @@ export class AutoRefreshScheduler {
 
 export function useAutoRefresh(
   domain: RefreshDomain,
-  probe: () => Promise<string | null>,
+  probe: () => Promise<string | null | TextFetchResult>,
   onChange: () => void | Promise<void>,
 ) {
   let scheduler: AutoRefreshScheduler | null = null

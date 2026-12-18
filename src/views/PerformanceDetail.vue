@@ -99,7 +99,7 @@ const dateFrom = route.query.from as string
 const dateTo = route.query.to as string
 // 来源 tab：从「每日收益」进入为 strategy，从「区间统计」进入为 performance
 const fromTab = (route.query.from_tab as string) || 'performance'
-const backLabel = fromTab === 'strategy' ? '返回每日收益' : '返回区间统计'
+const backLabel = fromTab === 'strategy' || fromTab === 'live' ? '返回每日收益' : '返回区间统计'
 // 所选模式（区间统计透传，逗号分隔；默认全部）
 const VALID_SELECTABLE: SelectableMode[] = ['live', 'smoking']
 function parseModes(raw: unknown): Set<SelectableMode> {
@@ -265,7 +265,7 @@ function goBack() {
   router.push({
     path: '/strategy',
     query: {
-      tab: fromTab === 'strategy' ? 'live' : 'performance',
+      tab: fromTab === 'strategy' || fromTab === 'live' ? 'live' : 'performance',
       from: dateFrom,
       to: dateTo,
       modes: route.query.modes,

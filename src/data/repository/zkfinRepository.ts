@@ -57,9 +57,9 @@ export class ZkfinDataRepository {
   }
 
   /** 自动刷新探针；cacheBust 由调度器开启，避免命中 HTTP/LRU 缓存 */
-  async getCatalogText(cacheBust = false): Promise<string | null> {
+  async getCatalogProbe(cacheBust = false) {
     const url = this.url('zkfinCatalog')
-    return this.client.fetchText(cacheBust ? `${url}?t=${Date.now()}` : url)
+    return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url)
   }
 
   async getDailySummaries(): Promise<ZkfinDailyRow[]> {

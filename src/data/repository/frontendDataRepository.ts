@@ -90,9 +90,9 @@ export class FrontendDataRepository {
     return parseCatalogRows(rows)
   }
 
-  async getCatalogText(cacheBust = false): Promise<string | null> {
+  async getCatalogProbe(cacheBust = false) {
     const url = this.url('catalog', {})
-    return this.client.fetchText(cacheBust ? `${url}?t=${Date.now()}` : url)
+    return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url)
   }
 
   async getDayManifest(day: string): Promise<ManifestEntryV2[]> {

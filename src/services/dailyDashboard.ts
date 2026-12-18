@@ -89,7 +89,7 @@ export async function loadStrategyCard(
 ): Promise<DashboardCard<StrategyCardData>> {
   const manifest = await deps.getManifest(day)
   const strategies = [...new Set(manifest.filter((row) => row.hasLive).map((row) => row.strategy))]
-  if (strategies.length === 0) return ready(null, false)
+  if (strategies.length === 0) return ready<StrategyCardData>(null, false)
 
   const positions = await deps.loadOrders(day, strategies)
   const { realized, open } = splitRealizedAndOpen(positions)
@@ -168,7 +168,7 @@ export async function loadReplayCard(
 ): Promise<DashboardCard<ReplayCardData>> {
   const rows = (await deps.getDayRuns(day, { source: 'replay', latestOnly: true }))
     .filter((row) => row.source === 'replay' && row.isLatest)
-  if (rows.length === 0) return ready(null, false)
+  if (rows.length === 0) return ready<ReplayCardData>(null, false)
   const groups = groupBacktestRuns(rows)
   const emptyStrategies = new Set(
     rows.filter((row) => row.signalsProcessed === 0).map((row) => row.strategy),
@@ -197,7 +197,7 @@ export async function loadDiscoveryCard(
     rows = (await deps.getDayRuns(day, { source: 'discovery', latestOnly: true }))
       .filter((row) => row.source === 'discovery' && row.isLatest)
   }
-  if (rows.length === 0) return ready(null, false)
+  if (rows.length === 0) return ready<ReplayCardData>(null, false)
   const groups = groupBacktestRuns(rows, { groupBy: 'runDay' })
   return ready({
     strategies: new Set(rows.map((row) => row.strategy)).size,
@@ -222,11 +222,11 @@ export async function loadZkfinCard(
   day: string,
   deps = defaultDashboardDependencies,
 ): Promise<DashboardCard<ZkfinCardData>> {
-  if (!datasourceConfig.features.zkfin) return ready(null, false)
+  if (!datasourceConfig.features.zkfin) return ready<ZkfinCardData>(null, false)
   const all = await deps.getZkfinDaily()
   const isoDay = /^\d{8}$/.test(day) ? compactToIso(day) : day
   const index = all.findIndex((row) => row.date === isoDay)
-  if (index < 0) return ready(null, false)
+  if (index < 0) return ready<ZkfinCardData>(null, false)
   const row = all[index]
   const [summaryResult, analysisResult, risksResult] = await Promise.allSettled([
     deps.getZkfinSummary(day),
@@ -301,7 +301,7 @@ export async function getLatestHomeDay(
 ): Promise<string> {
   const [strategyResult, zkfinResult] = await Promise.allSettled([
     deps.getStrategyCatalog(),
-    deps.getZkfinCatalog(),
+    datasourceConfig.features.zkfin ? deps.getZkfinCatalog() : Promise.resolve([]),
   ])
   const days = [
     ...(strategyResult.status === 'fulfilled'

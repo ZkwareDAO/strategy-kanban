@@ -7,9 +7,16 @@ export interface HttpClientOptions {
   maxConcurrent?: number
 }
 
+export interface TextFetchResult {
+  text: string | null
+  status: 'ok' | 'missing' | 'error'
+}
+
 export interface HttpClient {
   /** 读取文本；404/网络错误返回 null */
   fetchText(url: string): Promise<string | null>
+  /** 保留缺失与网络失败的区别，供自动刷新决定是否停用 */
+  fetchTextWithStatus(url: string): Promise<TextFetchResult>
   /** 读取 JSON；缺失或解析失败返回 null */
   fetchJson<T>(url: string): Promise<T | null>
   /** 读取 CSV；缺失返回空数组 */
@@ -55,26 +62,27 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   )
   const limit = Math.max(1, options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT)
   const run = createLimiter(limit)
-  const inFlight = new Map<string, Promise<string | null>>()
+  const inFlight = new Map<string, Promise<TextFetchResult>>()
 
-  async function fetchText(url: string): Promise<string | null> {
+  async function fetchTextWithStatus(url: string): Promise<TextFetchResult> {
     const cached = cache.get(url)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) return { text: cached, status: 'ok' }
 
     const pending = inFlight.get(url)
     if (pending) return pending
 
-    const request = (async (): Promise<string | null> => {
+    const request = (async (): Promise<TextFetchResult> => {
       try {
-        const text = await run(async () => {
+        return await run(async () => {
           const response = await impl(url)
-          if (!response.ok) return null
-          return response.text()
+          if (response.status === 404) return { text: null, status: 'missing' }
+          if (!response.ok) return { text: null, status: 'error' }
+          const text = await response.text()
+          cache.set(url, text)
+          return { text, status: 'ok' }
         })
-        if (text !== null) cache.set(url, text)
-        return text
       } catch {
-        return null
+        return { text: null, status: 'error' }
       } finally {
         inFlight.delete(url)
       }
@@ -82,6 +90,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
     inFlight.set(url, request)
     return request
+  }
+
+  async function fetchText(url: string): Promise<string | null> {
+    return (await fetchTextWithStatus(url)).text
   }
 
   async function fetchJson<T>(url: string): Promise<T | null> {
@@ -102,6 +114,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   return {
     fetchText,
+    fetchTextWithStatus,
     fetchJson,
     fetchCsv,
     clearCache: () => cache.clear(),

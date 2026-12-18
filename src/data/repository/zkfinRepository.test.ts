@@ -6,6 +6,7 @@ import { ZkfinDataRepository } from './zkfinRepository'
 function fakeClient(): HttpClient {
   return {
     fetchText: vi.fn(async () => ''),
+    fetchTextWithStatus: vi.fn(async () => ({ text: '', status: 'ok' as const })),
     fetchJson: vi.fn(async () => ({ schema_version: 1, total_assets: 1 })),
     fetchCsv: vi.fn(async () => []),
     clearCache: vi.fn(),

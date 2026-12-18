@@ -357,7 +357,8 @@ function initChart() {
   chartInstance.setOption(option)
 
   // 监听图例选择变化，同步切换对应的虚线
-  chartInstance.on('legendselectchanged', (params: { name: string; selected: Record<string, boolean> }) => {
+  chartInstance.on('legendselectchanged', (event: unknown) => {
+    const params = event as { name: string; selected: Record<string, boolean> }
     const clickedLabel = params.name
 
     // 如果点击的是 ROI 曲线（不是"价格"），同时切换对应的虚线
@@ -366,7 +367,7 @@ function initChart() {
       const dashedName = `${clickedLabel}_dashed`
 
       // 通过更新 data 来控制显示/隐藏
-      chartInstance.setOption({
+      chartInstance?.setOption({
         series: [{
           name: dashedName,
           data: isSelected ? dashedDataMap.get(clickedLabel) : []

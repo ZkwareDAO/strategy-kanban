@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { EChartsOption } from 'echarts'
 import CardShell from './CardShell.vue'
 import MetricStrip from './MetricStrip.vue'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
@@ -26,7 +27,7 @@ const metrics = computed(() => {
   ]
 })
 
-const trendOption = computed(() => ({
+const trendOption = computed<EChartsOption>(() => ({
   grid: { left: 4, right: 4, top: 8, bottom: 4 },
   xAxis: { type: 'category', show: false, boundaryGap: false },
   yAxis: { type: 'value', show: false, scale: true },

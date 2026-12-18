@@ -393,7 +393,7 @@ function goBack() {
   // 无历史时回到来源 tab，而非固定的策略发现
   router.push({
     path: '/strategy',
-    query: { tab: isReplay ? 'replay' : 'discovery', date: day },
+    query: { tab: route.query.source === 'replay' ? 'replay' : 'discovery', date: day },
   })
 }
 

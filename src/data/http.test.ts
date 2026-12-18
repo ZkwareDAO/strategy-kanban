@@ -26,6 +26,24 @@ describe('data/http', () => {
     await expect(client.fetchText('/a.csv')).resolves.toBeNull()
   })
 
+  it('探针结果区分 404 与网络错误', async () => {
+    const missingClient = createHttpClient({
+      fetchImpl: async () => new Response('', { status: 404 }) as Response,
+    })
+    await expect(missingClient.fetchTextWithStatus('/catalog.csv')).resolves.toEqual({
+      text: null,
+      status: 'missing',
+    })
+
+    const errorClient = createHttpClient({
+      fetchImpl: async () => { throw new Error('network down') },
+    })
+    await expect(errorClient.fetchTextWithStatus('/catalog.csv')).resolves.toEqual({
+      text: null,
+      status: 'error',
+    })
+  })
+
   it('deduplicates concurrent requests for the same url', async () => {
     const fetchImpl = vi.fn(async () => okResponse('x'))
     const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })

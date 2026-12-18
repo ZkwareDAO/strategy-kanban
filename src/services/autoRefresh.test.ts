@@ -78,6 +78,19 @@ describe('AutoRefreshScheduler', () => {
     expect(probe).toHaveBeenCalledTimes(1)
   })
 
+  it('网络错误不停用调度器，下一轮继续探测', async () => {
+    const probe = vi.fn(async () => ({ text: null, status: 'error' as const }))
+    const onStatus = vi.fn()
+    scheduler = new AutoRefreshScheduler({ probe, onChange: vi.fn(), intervalMs: 30000, onStatus })
+    scheduler.start()
+    await flush()
+    expect(onStatus).not.toHaveBeenCalledWith('unavailable')
+    probe.mockResolvedValue({ text: 'catalog', status: 'ok' as const })
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(onStatus).not.toHaveBeenCalledWith('unavailable')
+  })
+
   it('停止后返回的旧探针结果不能触发刷新', async () => {
     let resolveProbe: (value: string) => void = () => {}
     const probe = vi.fn(() => new Promise<string>((resolve) => { resolveProbe = resolve }))

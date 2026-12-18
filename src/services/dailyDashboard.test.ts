@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OrderPosition } from '@/models/performance'
 import type { BacktestRunRow } from '@/models/dataset'
 import type { ZkfinDailyRow } from '@/models/zkfin'
+import { datasourceConfig } from '@/data/config'
 import {
   loadDiscoveryCard,
   loadHomeDashboard,
@@ -148,6 +149,19 @@ describe('首页卡片聚合', () => {
     expect(card.data?.riskCount).toBe(3)
     expect(card.data?.trend).toEqual([790000, 800000])
     expect((await loadZkfinCard('20261219', dependencies)).hasData).toBe(false)
+  })
+
+  it('features.zkfin=false 时不请求 zkfin 数据', async () => {
+    const original = datasourceConfig.features.zkfin
+    datasourceConfig.features.zkfin = false
+    const getZkfinDaily = vi.fn(async () => [daily()])
+    try {
+      const card = await loadZkfinCard('20261218', deps({ getZkfinDaily }))
+      expect(card.hasData).toBe(false)
+      expect(getZkfinDaily).not.toHaveBeenCalled()
+    } finally {
+      datasourceConfig.features.zkfin = original
+    }
   })
 
   it('单卡失败只产生自己的 error，不影响其他卡', async () => {

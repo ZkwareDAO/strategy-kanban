@@ -196,7 +196,7 @@ function toEntryInfo(pos: DatedPosition): EntryInfo {
     position_id: pos.position_id,
     position_type: pos.type,
     entry_price: pos.entry_price,
-    entry_time: pos.entry_time,
+    entry_time: pos.entry_time ?? undefined,
   }
 }
 

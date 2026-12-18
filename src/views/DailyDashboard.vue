@@ -79,7 +79,7 @@ function retry(kind: keyof HomeDashboardCards) {
   cards.value[kind] = { status: 'loading', hasData: false, data: null }
   const day = selectedDate.value
   void loadHomeCard(kind, day).then((next) => {
-    if (day === selectedDate.value) cards.value[kind] = next
+    if (day === selectedDate.value) Object.assign(cards.value, { [kind]: next })
   })
 }
 
@@ -101,11 +101,21 @@ watch(() => refreshBus.homeVersion, (value, previous) => {
 
 useAutoRefresh('home', async () => {
   const [strategyCatalog, zkfinCatalog] = await Promise.all([
-    dataRepository.getCatalogText(true),
-    zkfinRepository.getCatalogText(true),
+    dataRepository.getCatalogProbe(true),
+    zkfinRepository.getCatalogProbe(true),
   ])
-  if (strategyCatalog === null && zkfinCatalog === null) return null
-  return `${strategyCatalog ?? ''}\n${zkfinCatalog ?? ''}`
+  if (strategyCatalog.status !== 'ok' && zkfinCatalog.status !== 'ok') {
+    return {
+      text: null,
+      status: strategyCatalog.status === 'error' || zkfinCatalog.status === 'error'
+        ? 'error' as const
+        : 'missing' as const,
+    }
+  }
+  return {
+    text: `${strategyCatalog.text ?? ''}\n${zkfinCatalog.text ?? ''}`,
+    status: 'ok' as const,
+  }
 }, async () => {
   dataRepository.clearCache()
   zkfinRepository.clearCache()

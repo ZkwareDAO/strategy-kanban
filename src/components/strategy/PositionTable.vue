@@ -21,7 +21,7 @@
         <div :class="{ holding: !position.exit_time }">
           {{ position.exit_time || '持仓中' }}
         </div>
-        <div :class="position.realized_pnl >= 0 ? 'roi-positive' : 'roi-negative'">
+        <div :class="(position.realized_pnl ?? 0) >= 0 ? 'roi-positive' : 'roi-negative'">
           {{ formatPnl(position.realized_pnl) }}
         </div>
         <div class="price">{{ formatPrice(position.entry_price) }}</div>
@@ -50,7 +50,8 @@ function formatPrice(value: number): string {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-function formatPnl(value: number): string {
+function formatPnl(value: number | null): string {
+  if (value === null) return '—'
   const prefix = value >= 0 ? '+' : ''
   return `${prefix}${value.toFixed(2)}%`
 }

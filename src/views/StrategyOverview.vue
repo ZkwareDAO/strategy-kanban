@@ -248,7 +248,7 @@ watch(() => refreshBus.strategyVersion, (value, previous) => {
 
 useAutoRefresh(
   'strategy',
-  () => dataRepository.getCatalogText(true),
+  () => dataRepository.getCatalogProbe(true),
   async () => {
     dataRepository.clearCache()
     notifyDomainChange('strategy')
