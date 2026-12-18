@@ -5,8 +5,8 @@ import EChartPanel from '@/components/charts/EChartPanel.vue'
 import type { ZkfinDailyRow, ZkfinSummary } from '@/models/zkfin'
 import {
   buildCurrencyBreakdown,
-  computeRangeChange,
   filterTrendRows,
+  resolveRangeChange,
 } from '@/services/zkfinDashboard'
 import { formatAmount, formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   current: ZkfinDailyRow | null
   summary: ZkfinSummary | null
   currentDate: string
+  summaryError?: string
 }>()
 
 const trendDays = ref<7 | 30 | 90 | 365>(30)
@@ -31,27 +32,27 @@ const coreMetrics = computed(() => {
     {
       label: '总资产 (U)',
       value: formatAmount(row?.totalAssets),
-      change: row?.totalAssetsChange,
-      pct: row?.totalAssetsChangePct,
+      change: row?.totalAssetsChange ?? props.summary?.changes['1d']?.totalAssets?.amount,
+      pct: row?.totalAssetsChangePct ?? props.summary?.changes['1d']?.totalAssets?.pct,
     },
     {
       label: '净资产 (U)',
       value: formatAmount(row?.netAssets ?? props.summary?.netAssets),
-      change: row?.netAssetsChange,
-      pct: row?.netAssetsChangePct,
+      change: row?.netAssetsChange ?? props.summary?.changes['1d']?.netAssets?.amount,
+      pct: row?.netAssetsChangePct ?? props.summary?.changes['1d']?.netAssets?.pct,
     },
     {
       label: '总负债 (U)',
       value: formatAmount(row?.totalDebts ?? props.summary?.totalDebts),
-      change: row?.totalDebtsChange,
-      pct: row?.totalDebtsChangePct,
+      change: row?.totalDebtsChange ?? props.summary?.changes['1d']?.totalDebts?.amount,
+      pct: row?.totalDebtsChangePct ?? props.summary?.changes['1d']?.totalDebts?.pct,
     },
   ]
 })
 
 const rangeRows = computed(() => ranges.map((range) => {
-  const net = computeRangeChange(props.rows, props.currentDate, range.days, 'netAssets')
-  const assets = computeRangeChange(props.rows, props.currentDate, range.days, 'totalAssets')
+  const net = resolveRangeChange(props.rows, props.currentDate, range.key, 'netAssets', props.summary)
+  const assets = resolveRangeChange(props.rows, props.currentDate, range.key, 'totalAssets', props.summary)
   return { ...range, net, assets }
 }))
 
@@ -98,6 +99,9 @@ const currencyOption = computed<EChartsOption>(() => ({
 
 <template>
   <div class="overview-tab">
+    <div v-if="summaryError" class="block-error" role="alert">
+      {{ summaryError }}；区间与趋势仍可使用 daily_summary 数据。
+    </div>
     <section class="core-grid">
       <article v-for="metric in coreMetrics" :key="metric.label" class="core-card">
         <span>{{ metric.label }}</span>
@@ -176,6 +180,7 @@ const currencyOption = computed<EChartsOption>(() => ({
 
 <style scoped lang="scss">
 .overview-tab { display: flex; flex-direction: column; gap: 18px; }
+.block-error { padding: 10px 14px; border: 1px solid #fecaca; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-size: 13px; }
 .core-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .core-card {
   padding: 22px;

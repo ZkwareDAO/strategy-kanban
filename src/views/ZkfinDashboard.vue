@@ -22,6 +22,8 @@ const latestAvailable = ref('')
 const rows = ref<ZkfinDailyRow[]>([])
 const loading = ref(false)
 const loaded = ref(false)
+const baseError = ref('')
+const dayError = ref('')
 const activeTab = ref<'overview' | 'analysis'>('overview')
 const bundle = ref<ZkfinDayBundle>({
   summary: null,
@@ -32,10 +34,13 @@ const bundle = ref<ZkfinDayBundle>({
 })
 const previousPortfolios = ref<ZkfinPortfolio[]>([])
 let requestSequence = 0
+let baseRequestSequence = 0
 
 const currentIso = computed(() => selectedDate.value ? compactToIso(selectedDate.value) : '')
 const currentRow = computed(() => rows.value.find((row) => row.date === currentIso.value) ?? null)
+const bundleErrors = computed(() => Object.entries(bundle.value.errors ?? {}))
 const isEmpty = computed(() => loaded.value && !loading.value &&
+  !baseError.value && !dayError.value && bundleErrors.value.length === 0 &&
   !currentRow.value && !bundle.value.summary && !bundle.value.analysis &&
   bundle.value.risks.length === 0 && bundle.value.portfolios.length === 0 && bundle.value.debts.length === 0)
 
@@ -51,10 +56,15 @@ function latestFromRows(): string {
 }
 
 async function loadBaseData() {
+  const sequence = ++baseRequestSequence
   const [catalogResult, dailyResult] = await Promise.allSettled([
     zkfinRepository.getCatalog(),
     zkfinRepository.getDailySummaries(),
   ])
+  if (sequence !== baseRequestSequence) return
+  baseError.value = dailyResult.status === 'rejected'
+    ? (dailyResult.reason instanceof Error ? dailyResult.reason.message : '每日汇总读取失败')
+    : ''
   if (dailyResult.status === 'fulfilled') {
     rows.value = [...dailyResult.value].sort((a, b) => a.date.localeCompare(b.date))
   }
@@ -66,13 +76,13 @@ async function loadBaseData() {
   if (!latestAvailable.value) latestAvailable.value = latestFromRows()
 }
 
-async function loadDay(showLoading = true, clearCache = false) {
+async function loadDay(showLoading = true) {
   if (!selectedDate.value || !enabled) return
-  if (clearCache) zkfinRepository.clearCache()
   const sequence = ++requestSequence
   const day = selectedDate.value
   const iso = compactToIso(day)
   if (showLoading) loading.value = true
+  dayError.value = ''
   try {
     const [dayBundle, previousRows] = await Promise.all([
       zkfinRepository.getDayBundle(day),
@@ -81,18 +91,30 @@ async function loadDay(showLoading = true, clearCache = false) {
     let beforePortfolios: ZkfinPortfolio[] = []
     if (previousRows) {
       beforePortfolios = await zkfinRepository.getPortfolios(isoToCompact(previousRows.date))
+        .catch(() => [])
     }
     if (sequence !== requestSequence || day !== selectedDate.value) return
     bundle.value = dayBundle
     previousPortfolios.value = beforePortfolios
     loaded.value = true
     await scrollToHash()
+  } catch (reason) {
+    if (sequence === requestSequence) {
+      dayError.value = reason instanceof Error ? reason.message : '当日数据读取失败'
+    }
   } finally {
     if (sequence === requestSequence) {
       loading.value = false
       loaded.value = true
     }
   }
+}
+
+async function refreshCurrent(clearCache = false) {
+  if (!enabled) return
+  if (clearCache) zkfinRepository.clearCache()
+  await loadBaseData()
+  if (selectedDate.value) await loadDay(false)
 }
 
 function changeDate(date: string) {
@@ -136,19 +158,20 @@ watch(() => route.query.tab, (tab) => {
 })
 
 watch(() => refreshBus.manualVersion, (value, previous) => {
-  if (value !== previous) void loadDay(false, true)
+  if (value !== previous) void refreshCurrent(true)
 })
 watch(() => refreshBus.zkfinVersion, (value, previous) => {
-  if (value !== previous) void loadDay(false)
+  if (value !== previous) void refreshCurrent(false)
 })
 
 useAutoRefresh(
   'zkfin',
-  () => zkfinRepository.getCatalogProbe(true),
+  (signal) => zkfinRepository.getCatalogProbe(datasourceConfig.refresh.probeCacheBust, signal),
   async () => {
     zkfinRepository.clearCache()
     notifyDomainChange('zkfin')
   },
+  enabled,
 )
 
 onMounted(async () => {
@@ -160,7 +183,7 @@ onMounted(async () => {
     activeTab.value = 'analysis'
   }
   await loadBaseData()
-  const requested = normalizeDate(route.query.date)
+  const requested = normalizeDate(route.query.date) || normalizeDate(appStore.date)
   selectedDate.value = requested || latestAvailable.value
   if (selectedDate.value) {
     appStore.setDate(selectedDate.value)
@@ -207,6 +230,11 @@ onMounted(async () => {
         <span v-if="loading" class="loading-hint">正在读取…</span>
       </div>
 
+      <div v-if="baseError || dayError" class="request-error" role="alert">
+        <span>{{ baseError || dayError }}；已有数据仍保留。</span>
+        <button type="button" @click="refreshCurrent(false)">重试</button>
+      </div>
+
       <div v-if="isEmpty" class="whole-empty">
         <h2>该日暂无 zkfin 数据</h2>
         <p v-if="latestAvailable && latestAvailable !== selectedDate">
@@ -222,6 +250,7 @@ onMounted(async () => {
             :current="currentRow"
             :summary="bundle.summary"
             :current-date="currentIso"
+            :summary-error="bundle.errors?.summary"
           />
         </div>
         <div v-show="activeTab === 'analysis'" role="tabpanel">
@@ -231,6 +260,8 @@ onMounted(async () => {
             :portfolios="bundle.portfolios"
             :previous-portfolios="previousPortfolios"
             :debts="bundle.debts"
+            :errors="bundle.errors"
+            @retry="loadDay(false)"
           />
         </div>
       </template>
@@ -258,6 +289,21 @@ h1 { font-size: 28px; letter-spacing: -0.4px; }
 .tab-bar button.active { background: white; color: #1d4ed8; box-shadow: 0 2px 7px rgba(15, 23, 42, 0.08); font-weight: 600; }
 .tab-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 5px; padding: 0 5px; border-radius: 999px; background: #fee2e2; color: #b91c1c; font-size: 11px; }
 .loading-hint { margin-left: 10px; color: #64748b; font-size: 12px; }
+.request-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 13px;
+
+  button { border: 1px solid #fca5a5; background: white; color: #b91c1c; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+}
 .whole-empty { padding: 48px 24px; text-align: center; background: white; border: 1px dashed #cbd5e1; border-radius: 14px; color: #64748b; }
 .whole-empty h2 { font-size: 18px; margin-bottom: 8px; }
 .whole-empty button { border: 0; background: transparent; color: #2563eb; cursor: pointer; }

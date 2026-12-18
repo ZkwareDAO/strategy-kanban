@@ -6,7 +6,7 @@ import { refreshBus, type RefreshDomain } from './refreshBus'
 export type AutoRefreshStatus = 'on' | 'off' | 'paused' | 'unavailable'
 
 export interface AutoRefreshOptions {
-  probe: () => Promise<string | null | TextFetchResult>
+  probe: (signal?: AbortSignal) => Promise<string | null | TextFetchResult>
   onChange: () => void | Promise<void>
   intervalMs: number
   enabled?: boolean
@@ -31,6 +31,7 @@ export class AutoRefreshScheduler {
   private epoch = 0
   private probeSequence = 0
   private probing = false
+  private controller: AbortController | null = null
   private unavailable = false
   private listening = false
   private status: AutoRefreshStatus = 'off'
@@ -59,6 +60,10 @@ export class AutoRefreshScheduler {
     if (this.unavailable || this.status === 'off') return
     if (this.visibility() === 'hidden') {
       this.clearTimer()
+      this.probeSequence += 1
+      this.probing = false
+      this.controller?.abort()
+      this.controller = null
       this.setStatus('paused')
       return
     }
@@ -96,6 +101,8 @@ export class AutoRefreshScheduler {
     this.epoch += 1
     this.probeSequence += 1
     this.probing = false
+    this.controller?.abort()
+    this.controller = null
     this.clearTimer()
     if (typeof document !== 'undefined' && this.listening) {
       document.removeEventListener('visibilitychange', this.handleVisibility)
@@ -109,8 +116,9 @@ export class AutoRefreshScheduler {
     const epoch = this.epoch
     const sequence = ++this.probeSequence
     this.probing = true
+    this.controller = new AbortController()
     try {
-      const result = await this.options.probe()
+      const result = await this.options.probe(this.controller.signal)
       if (epoch !== this.epoch || sequence !== this.probeSequence) return
       if (typeof result === 'object' && result !== null && result.status === 'error') return
       const text = typeof result === 'object' && result !== null ? result.text : result
@@ -130,15 +138,19 @@ export class AutoRefreshScheduler {
     } catch {
       // 轮询失败静默跳过，保留现有视图，下一轮继续。
     } finally {
-      if (sequence === this.probeSequence) this.probing = false
+      if (sequence === this.probeSequence) {
+        this.probing = false
+        this.controller = null
+      }
     }
   }
 }
 
 export function useAutoRefresh(
   domain: RefreshDomain,
-  probe: () => Promise<string | null | TextFetchResult>,
+  probe: (signal?: AbortSignal) => Promise<string | null | TextFetchResult>,
   onChange: () => void | Promise<void>,
+  enabled = true,
 ) {
   let scheduler: AutoRefreshScheduler | null = null
 
@@ -147,7 +159,7 @@ export function useAutoRefresh(
       probe,
       onChange,
       intervalMs: datasourceConfig.refresh.intervalMs,
-      enabled: datasourceConfig.refresh.enabled,
+      enabled: enabled && datasourceConfig.refresh.enabled,
       onStatus: (status) => { refreshBus.autoStatus[domain] = status },
       onProbe: () => { refreshBus.lastProbeAt[domain] = new Date().toISOString() },
     })

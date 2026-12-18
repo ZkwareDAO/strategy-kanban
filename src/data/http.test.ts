@@ -44,6 +44,15 @@ describe('data/http', () => {
     })
   })
 
+  it('严格 CSV 路径把 500 标为 error，旧 fetchCsv 仍保持空数组语义', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 500 }))
+    const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })
+    await expect(client.fetchCsvWithStatus('/daily.csv')).resolves.toMatchObject({
+      rows: [], status: 'error',
+    })
+    await expect(client.fetchCsv('/daily.csv')).resolves.toEqual([])
+  })
+
   it('deduplicates concurrent requests for the same url', async () => {
     const fetchImpl = vi.fn(async () => okResponse('x'))
     const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })

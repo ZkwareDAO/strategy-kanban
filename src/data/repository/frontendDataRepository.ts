@@ -80,6 +80,12 @@ export class FrontendDataRepository {
     return joinUrl(this.config.data.frontendBaseUrl, this.relativePath(key, params))
   }
 
+  private async readCsvStrict(url: string): Promise<Record<string, string>[]> {
+    const result = await this.client.fetchCsvWithStatus(url)
+    if (result.status === 'error') throw new Error(`数据读取失败：${url}`)
+    return result.rows
+  }
+
   /** 清空读取缓存（页面刷新时调用） */
   clearCache(): void {
     this.client.clearCache()
@@ -90,13 +96,18 @@ export class FrontendDataRepository {
     return parseCatalogRows(rows)
   }
 
-  async getCatalogProbe(cacheBust = false) {
+  async getCatalogProbe(cacheBust = false, signal?: AbortSignal) {
     const url = this.url('catalog', {})
-    return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url)
+    return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url, signal)
   }
 
   async getDayManifest(day: string): Promise<ManifestEntryV2[]> {
     const rows = await this.client.fetchCsv(this.url('dayManifest', { day }))
+    return parseManifestRows(rows)
+  }
+
+  async getDayManifestStrict(day: string): Promise<ManifestEntryV2[]> {
+    const rows = await this.readCsvStrict(this.url('dayManifest', { day }))
     return parseManifestRows(rows)
   }
 
@@ -113,6 +124,16 @@ export class FrontendDataRepository {
     symbol?: string,
   ): Promise<LivePositionRow[]> {
     const rows = await this.client.fetchCsv(this.url('livePositions', { day, strategy }))
+    const parsed = parseLivePositionsRows(rows)
+    return symbol ? parsed.filter((row) => row.symbol === symbol) : parsed
+  }
+
+  async getLivePositionsStrict(
+    day: string,
+    strategy: string,
+    symbol?: string,
+  ): Promise<LivePositionRow[]> {
+    const rows = await this.readCsvStrict(this.url('livePositions', { day, strategy }))
     const parsed = parseLivePositionsRows(rows)
     return symbol ? parsed.filter((row) => row.symbol === symbol) : parsed
   }
@@ -158,6 +179,11 @@ export class FrontendDataRepository {
     return this.filterRuns(parseBacktestRunsRows(rows), options)
   }
 
+  async getDayRunsStrict(day: string, options: GetRunsOptions = {}): Promise<BacktestRunRow[]> {
+    const rows = await this.readCsvStrict(this.url('dayRuns', { day }))
+    return this.filterRuns(parseBacktestRunsRows(rows), options)
+  }
+
   /**
    * 全局 discovery 回测索引（`discovery/runs.csv`）。
    * 部分数据源把它写在每天 `backtest_runs.csv` 的 `source=discovery` 行里，
@@ -165,6 +191,11 @@ export class FrontendDataRepository {
    */
   async getDiscoveryRuns(options: GetRunsOptions = {}): Promise<BacktestRunRow[]> {
     const rows = await this.client.fetchCsv(this.url('discoveryRuns', {}))
+    return this.filterRuns(parseBacktestRunsRows(rows), { ...options, source: 'discovery' })
+  }
+
+  async getDiscoveryRunsStrict(options: GetRunsOptions = {}): Promise<BacktestRunRow[]> {
+    const rows = await this.readCsvStrict(this.url('discoveryRuns', {}))
     return this.filterRuns(parseBacktestRunsRows(rows), { ...options, source: 'discovery' })
   }
 

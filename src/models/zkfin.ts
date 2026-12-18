@@ -142,10 +142,14 @@ export interface ZkfinCatalogDay {
   updatedAt: string
 }
 
+export type ZkfinBundleBlock = 'summary' | 'analysis' | 'risks' | 'portfolios' | 'debts'
+
 export interface ZkfinDayBundle {
   summary: ZkfinSummary | null
   analysis: ZkfinAnalysis | null
   risks: ZkfinRiskWarning[]
   portfolios: ZkfinPortfolio[]
   debts: ZkfinDebt[]
+  /** 单文件网络/5xx 错误；404 不写入，仍按缺失降级 */
+  errors?: Partial<Record<ZkfinBundleBlock, string>>
 }

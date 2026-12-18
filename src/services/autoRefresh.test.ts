@@ -41,6 +41,32 @@ describe('AutoRefreshScheduler', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
+  it('enabled=false 时不启动也不发探针', async () => {
+    const probe = vi.fn(async () => 'catalog')
+    scheduler = new AutoRefreshScheduler({
+      probe, onChange: vi.fn(), intervalMs: 30000, enabled: false,
+    })
+    scheduler.start()
+    await flush()
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('stop 中止在途探针并传递 abort signal', async () => {
+    let signal: AbortSignal | undefined
+    let release: ((value: string) => void) | undefined
+    const probe = vi.fn((abortSignal?: AbortSignal) => {
+      signal = abortSignal
+      return new Promise<string>((resolve) => { release = resolve })
+    })
+    scheduler = new AutoRefreshScheduler({ probe, onChange: vi.fn(), intervalMs: 30000 })
+    scheduler.start()
+    await flush()
+    expect(signal).toBeDefined()
+    scheduler.stop()
+    expect(signal?.aborted).toBe(true)
+    release?.('catalog')
+  })
+
   it('intervalMs=0 关闭自动刷新且不发探针', async () => {
     const probe = vi.fn(async () => 'catalog')
     const onStatus = vi.fn()

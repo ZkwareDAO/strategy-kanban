@@ -4,6 +4,7 @@ import {
   shiftCompactDate,
   isAfterToday,
   compactDaysAgo,
+  preferredCompactDate,
 } from '@/utils/compactDate'
 
 describe('compactDate', () => {
@@ -76,6 +77,13 @@ describe('compactDate', () => {
       expect(isAfterToday('')).toBe(false)
       expect(isAfterToday('nope')).toBe(false)
     })
+  })
+
+  it('日期选择按 URL、appStore、latest 的顺序取第一个合法值', () => {
+    expect(preferredCompactDate('20261218', '20261217', '20261216')).toBe('20261218')
+    expect(preferredCompactDate('', 'bad', '20261217', '20261216')).toBe('20261217')
+    expect(preferredCompactDate(undefined, null, '20261216')).toBe('20261216')
+    expect(preferredCompactDate('', 'bad')).toBe('')
   })
 
   describe('compactDaysAgo', () => {

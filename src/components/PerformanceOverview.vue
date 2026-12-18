@@ -129,7 +129,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { dataRepository } from '@/data'
 import { refreshBus } from '@/services/refreshBus'
@@ -139,10 +139,13 @@ import { filterPositionsByTradingMode, type SelectableMode } from '@/utils/modeF
 import { formatStrategyName } from '@/utils/display'
 import { accumulatePnlSplit, initPnlSplit, type PnlSplitBucket } from '@/utils/perfAggregate'
 import { splitRealizedAndOpen, isFuturesPosition } from '@/utils/positionSplit'
+import { parsePerformanceQuery } from '@/utils/performanceQuery'
 import type { OrderPosition, StrategyPerformance } from '@/models/performance'
 
+const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const queryState = parsePerformanceQuery(route.query)
 
 const MODE_OPTIONS: { value: SelectableMode; label: string }[] = [
   { value: 'live', label: 'Product' },
@@ -153,7 +156,10 @@ const loading = ref(false)
 const error = ref('')
 const rawPositions = ref<OrderPosition[]>([])
 // 多选模式：默认全选，至少保留一个；点击已选中的模式会取消（若是最后一个则忽略）
-const selectedModes = ref<Set<SelectableMode>>(new Set(['live', 'smoking']))
+const storedModes = parsePerformanceQuery({ modes: appStore.performanceModes?.join(',') }).modes
+const selectedModes = ref<Set<SelectableMode>>(new Set(
+  queryState.modes ?? storedModes ?? ['live', 'smoking'],
+))
 
 // ---- 日期范围 ----
 function getLastMonday(): Date {
@@ -176,7 +182,7 @@ const today = new Date()
 today.setHours(23, 59, 59, 0)
 
 const dateRange = ref<[string, string]>(
-  appStore.performanceRange ?? [
+  queryState.range ?? appStore.performanceRange ?? [
     lastMonday.toISOString().slice(0, 10),
     today.toISOString().slice(0, 10),
   ],
@@ -224,6 +230,8 @@ function toggleMode(m: SelectableMode): void {
     next.add(m)
   }
   selectedModes.value = next
+  appStore.setPerformanceModes([...next])
+  void syncPerformanceQuery()
 }
 
 function isModeActive(m: SelectableMode): boolean {
@@ -369,7 +377,7 @@ const hasNoData = computed(
 
 /** 默认区间：数据最新一天往前 7 天，而非系统当天 */
 async function initDefaultRange() {
-  if (appStore.performanceRange) return
+  if (queryState.range || appStore.performanceRange) return
   const latest = await getLatestCatalogDay()
   if (!latest) return
   const end = new Date(`${latest.iso}T00:00:00Z`)
@@ -397,11 +405,24 @@ async function fetchData() {
   }
 }
 
+function syncPerformanceQuery() {
+  const query: LocationQueryRaw = {
+    ...route.query,
+    modes: [...selectedModes.value].join(','),
+  }
+  if (dateRange.value?.length === 2) {
+    query.from = dateRange.value[0]
+    query.to = dateRange.value[1]
+  }
+  return router.replace({ query })
+}
+
 function handleDateChange() {
   // 记住用户的选择，使切 tab 或进出详情页后返回时不被重置为默认区间
   if (dateRange.value?.length === 2) {
     appStore.setPerformanceRange(dateRange.value[0], dateRange.value[1])
   }
+  void syncPerformanceQuery()
   fetchData()
 }
 
@@ -446,6 +467,11 @@ function pnlClass(v: number): string {
 
 onMounted(async () => {
   await initDefaultRange()
+  if (dateRange.value?.length === 2) {
+    appStore.setPerformanceRange(dateRange.value[0], dateRange.value[1])
+  }
+  appStore.setPerformanceModes([...selectedModes.value])
+  void syncPerformanceQuery()
   fetchData()
 })
 

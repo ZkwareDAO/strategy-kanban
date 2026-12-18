@@ -14,6 +14,14 @@ const COMPACT_DATE_RE = /^\d{8}$/
 
 const MS_PER_DAY = 86400000
 
+/** 按优先级返回第一个合法 YYYYMMDD，用于 URL > appStore > latest */
+export function preferredCompactDate(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && COMPACT_DATE_RE.test(value)) return value
+  }
+  return ''
+}
+
 /** YYYYMMDD → UTC 零点毫秒；格式非法返回 null */
 function toUtcMs(compact: string): number | null {
   if (!COMPACT_DATE_RE.test(compact)) return null

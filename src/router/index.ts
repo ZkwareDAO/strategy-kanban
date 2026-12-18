@@ -7,10 +7,12 @@ import {
 } from 'vue-router'
 
 const LEGACY_TABS: Record<string, string> = {
+  strategy: 'live',
   live: 'live',
   replay: 'replay',
   performance: 'performance',
   backtest: 'discovery',
+  discovery: 'discovery',
 }
 
 export const routes: RouteRecordRaw[] = [

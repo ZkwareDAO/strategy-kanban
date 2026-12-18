@@ -12,6 +12,8 @@ function createClient() {
     fetchJson,
     fetchText,
     fetchTextWithStatus: vi.fn(async () => ({ text: null, status: 'missing' as const })),
+    fetchCsvWithStatus: vi.fn(async () => ({ rows: [], status: 'missing' as const })),
+    fetchJsonWithStatus: vi.fn(async () => ({ value: null, status: 'missing' as const })),
     clearCache: vi.fn(),
   }
   return { client, fetchCsv, fetchJson }

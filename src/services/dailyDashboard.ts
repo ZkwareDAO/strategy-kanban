@@ -8,8 +8,10 @@ import type {
 } from '@/models/zkfin'
 import { dataRepository } from '@/data'
 import { datasourceConfig } from '@/data/config'
+import type { TextFetchResult } from '@/data/http'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
-import { loadOrderPositions } from './livePerformance'
+import { toOrderPosition } from './livePerformance'
+import { mapWithConcurrency } from '@/utils/concurrency'
 import { groupBacktestRuns, type BacktestRunGroupRow } from './backtestRuns'
 import { splitRealizedAndOpen } from '@/utils/positionSplit'
 import { compactToIso } from './catalog'
@@ -28,12 +30,15 @@ export interface DashboardDependencies {
 }
 
 export const defaultDashboardDependencies: DashboardDependencies = {
-  getManifest: (day) => dataRepository.getDayManifest(day),
-  loadOrders: (day, strategies) => loadOrderPositions([
-    { day, strategies, hasLive: true, hasBacktest: false, updatedAt: '' },
-  ]),
-  getDayRuns: (day, options) => dataRepository.getDayRuns(day, options),
-  getDiscoveryRuns: (options) => dataRepository.getDiscoveryRuns(options),
+  getManifest: (day) => dataRepository.getDayManifestStrict(day),
+  loadOrders: async (day, strategies) => {
+    const chunks = await mapWithConcurrency(strategies, 6, (strategy) =>
+      dataRepository.getLivePositionsStrict(day, strategy),
+    )
+    return chunks.flat().map(toOrderPosition)
+  },
+  getDayRuns: (day, options) => dataRepository.getDayRunsStrict(day, options),
+  getDiscoveryRuns: (options) => dataRepository.getDiscoveryRunsStrict(options),
   getZkfinDaily: () => zkfinRepository.getDailySummaries(),
   getZkfinSummary: (day) => zkfinRepository.getSummary(day),
   getZkfinAnalysis: (day) => zkfinRepository.getAnalysis(day),
@@ -170,16 +175,16 @@ export async function loadReplayCard(
     .filter((row) => row.source === 'replay' && row.isLatest)
   if (rows.length === 0) return ready<ReplayCardData>(null, false)
   const groups = groupBacktestRuns(rows)
-  const emptyStrategies = new Set(
-    rows.filter((row) => row.signalsProcessed === 0).map((row) => row.strategy),
-  ).size
+  const allGroups = groupBacktestRuns(rows, { includeEmpty: true })
+  const visibleStrategies = new Set(groups.map((group) => group.strategy))
+  const visibleSymbols = new Set(groups.flatMap((group) => group.symbols))
   return ready({
-    strategies: new Set(rows.map((row) => row.strategy)).size,
+    strategies: visibleStrategies.size,
     batches: groups.length,
-    symbols: new Set(rows.map((row) => row.symbol)).size,
+    symbols: visibleSymbols.size,
     ...roeSummary(groups),
     signals: rows.reduce((sum, row) => sum + row.signalsProcessed, 0),
-    emptyStrategies,
+    emptyStrategies: allGroups.length - groups.length,
     groups: groups.slice(0, 5),
   }, true)
 }
@@ -263,15 +268,36 @@ function settled<T>(result: PromiseSettledResult<DashboardCard<T>>): DashboardCa
   return result.status === 'fulfilled' ? result.value : error<T>(result.reason)
 }
 
+export type HomeCardSettledCallback = (
+  kind: keyof HomeDashboardCards,
+  card: HomeDashboardCards[keyof HomeDashboardCards],
+) => void
+
 export async function loadHomeDashboard(
   day: string,
   deps = defaultDashboardDependencies,
+  onSettled?: HomeCardSettledCallback,
 ): Promise<HomeDashboardCards> {
+  const track = <K extends keyof HomeDashboardCards>(
+    kind: K,
+    promise: Promise<HomeDashboardCards[K]>,
+  ): Promise<HomeDashboardCards[K]> => promise.then(
+    (card) => {
+      onSettled?.(kind, card)
+      return card
+    },
+    (reason) => {
+      const card = error(reason) as HomeDashboardCards[K]
+      onSettled?.(kind, card)
+      return card
+    },
+  )
+
   const results = await Promise.allSettled([
-    loadStrategyCard(day, deps),
-    loadReplayCard(day, deps),
-    loadDiscoveryCard(day, deps),
-    loadZkfinCard(day, deps),
+    track('strategy', loadStrategyCard(day, deps)),
+    track('replay', loadReplayCard(day, deps)),
+    track('discovery', loadDiscoveryCard(day, deps)),
+    track('zkfin', loadZkfinCard(day, deps)),
   ])
   return {
     strategy: settled(results[0]),
@@ -293,6 +319,31 @@ export async function loadHomeCard<K extends keyof HomeDashboardCards>(
     return await loadZkfinCard(day, deps) as HomeDashboardCards[K]
   } catch (reason) {
     return error(reason) as HomeDashboardCards[K]
+  }
+}
+
+export async function probeHomeCatalogs(
+  cacheBust: boolean,
+  signal?: AbortSignal,
+): Promise<TextFetchResult> {
+  if (!datasourceConfig.features.zkfin) {
+    return dataRepository.getCatalogProbe(cacheBust, signal)
+  }
+  const [strategyCatalog, zkfinCatalog] = await Promise.all([
+    dataRepository.getCatalogProbe(cacheBust, signal),
+    zkfinRepository.getCatalogProbe(cacheBust, signal),
+  ])
+  if (strategyCatalog.status !== 'ok' && zkfinCatalog.status !== 'ok') {
+    return {
+      text: null,
+      status: strategyCatalog.status === 'error' || zkfinCatalog.status === 'error'
+        ? 'error'
+        : 'missing',
+    }
+  }
+  return {
+    text: `${strategyCatalog.text ?? ''}\n${zkfinCatalog.text ?? ''}`,
+    status: 'ok',
   }
 }
 

@@ -4,10 +4,11 @@ import type {
   ZkfinMetricKey,
   ZkfinPortfolio,
   ZkfinSummary,
+  ZkfinRangeKey,
 } from '@/models/zkfin'
 
 export interface ZkfinRangeChange {
-  amount: number
+  amount: number | null
   pct: number | null
   baseDate: string
 }
@@ -58,6 +59,23 @@ export function computeRangeChange(
     pct: baseValue === 0 ? null : (currentValue - baseValue) / Math.abs(baseValue),
     baseDate: base.date,
   }
+}
+
+/** 生产侧 summary.changes 优先；缺失时才由 daily_summary 的可用日计算。 */
+export function resolveRangeChange(
+  rows: ZkfinDailyRow[],
+  currentDate: string,
+  range: Exclude<ZkfinRangeKey, '1d'>,
+  metric: ZkfinMetricKey,
+  summary: ZkfinSummary | null,
+): ZkfinRangeChange | null {
+  const structured = summary?.changes[range]?.[metric]
+  if (structured && (structured.amount !== null || structured.pct !== null)) {
+    return { amount: structured.amount, pct: structured.pct, baseDate: '' }
+  }
+  if (range === 'ytd') return computeRangeChange(rows, currentDate, 'ytd', metric)
+  const days = range === '7d' ? 7 : range === '30d' ? 30 : 90
+  return computeRangeChange(rows, currentDate, days, metric)
 }
 
 export function filterTrendRows(

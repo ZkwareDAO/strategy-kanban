@@ -12,15 +12,29 @@ export interface TextFetchResult {
   status: 'ok' | 'missing' | 'error'
 }
 
+export interface CsvFetchResult {
+  rows: Record<string, string>[]
+  status: 'ok' | 'missing' | 'error'
+}
+
+export interface JsonFetchResult<T> {
+  value: T | null
+  status: 'ok' | 'missing' | 'error'
+}
+
 export interface HttpClient {
   /** 读取文本；404/网络错误返回 null */
   fetchText(url: string): Promise<string | null>
   /** 保留缺失与网络失败的区别，供自动刷新决定是否停用 */
-  fetchTextWithStatus(url: string): Promise<TextFetchResult>
+  fetchTextWithStatus(url: string, signal?: AbortSignal): Promise<TextFetchResult>
   /** 读取 JSON；缺失或解析失败返回 null */
   fetchJson<T>(url: string): Promise<T | null>
   /** 读取 CSV；缺失返回空数组 */
   fetchCsv(url: string): Promise<Record<string, string>[]>
+  /** 新看板专用：只有 404/空文本是 missing，网络/5xx 为 error，不改变 fetchCsv 旧语义 */
+  fetchCsvWithStatus(url: string): Promise<CsvFetchResult>
+  /** 新看板专用 JSON 读取，缺失与解析/网络错误分开 */
+  fetchJsonWithStatus<T>(url: string): Promise<JsonFetchResult<T>>
   /** 清空缓存（页面“刷新”时使用） */
   clearCache(): void
 }
@@ -64,7 +78,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const run = createLimiter(limit)
   const inFlight = new Map<string, Promise<TextFetchResult>>()
 
-  async function fetchTextWithStatus(url: string): Promise<TextFetchResult> {
+  async function fetchTextWithStatus(url: string, signal?: AbortSignal): Promise<TextFetchResult> {
     const cached = cache.get(url)
     if (cached !== undefined) return { text: cached, status: 'ok' }
 
@@ -74,7 +88,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     const request = (async (): Promise<TextFetchResult> => {
       try {
         return await run(async () => {
-          const response = await impl(url)
+          const response = await impl(url, { signal })
           if (response.status === 404) return { text: null, status: 'missing' }
           if (!response.ok) return { text: null, status: 'error' }
           const text = await response.text()
@@ -112,11 +126,39 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     return parseCsv(text)
   }
 
+  async function fetchCsvWithStatus(url: string): Promise<CsvFetchResult> {
+    const result = await fetchTextWithStatus(url)
+    if (result.status === 'error') return { rows: [], status: 'error' }
+    if (result.status === 'missing' || result.text === null || result.text.trim() === '') {
+      return { rows: [], status: 'missing' }
+    }
+    try {
+      return { rows: parseCsv(result.text), status: 'ok' }
+    } catch {
+      return { rows: [], status: 'error' }
+    }
+  }
+
+  async function fetchJsonWithStatus<T>(url: string): Promise<JsonFetchResult<T>> {
+    const result = await fetchTextWithStatus(url)
+    if (result.status === 'error') return { value: null, status: 'error' }
+    if (result.status === 'missing' || result.text === null || result.text.trim() === '') {
+      return { value: null, status: 'missing' }
+    }
+    try {
+      return { value: JSON.parse(result.text) as T, status: 'ok' }
+    } catch {
+      return { value: null, status: 'error' }
+    }
+  }
+
   return {
     fetchText,
     fetchTextWithStatus,
     fetchJson,
     fetchCsv,
+    fetchCsvWithStatus,
+    fetchJsonWithStatus,
     clearCache: () => cache.clear(),
   }
 }

@@ -9,8 +9,11 @@ import {
   loadReplayCard,
   loadStrategyCard,
   loadZkfinCard,
+  probeHomeCatalogs,
   type DashboardDependencies,
 } from './dailyDashboard'
+import { dataRepository } from '@/data'
+import { zkfinRepository } from '@/data/repository/zkfinRepository'
 
 function position(overrides: Partial<OrderPosition>): OrderPosition {
   return {
@@ -120,9 +123,38 @@ describe('首页卡片聚合', () => {
 
     expect(card.hasData).toBe(true)
     expect(card.data?.signals).toBe(2)
-    expect(card.data?.symbols).toBe(2)
+    expect(card.data?.symbols).toBe(1)
     expect(card.data?.bestRoe).toBe(0.2)
     expect(card.data?.groups).toHaveLength(1)
+  })
+
+  it('B 卡只统计可见分组，隐藏的零信号批次计入 hiddenEmptyCount', async () => {
+    const dependencies = deps({
+      getDayRuns: async () => [
+        run({ batchId: 'b1', runId: 'r1', signalsProcessed: 2, symbol: 'BTCUSDT' }),
+        run({ batchId: 'b2', runId: 'r2', signalsProcessed: 0, symbol: 'ETHUSDT' }),
+      ],
+    })
+    const card = await loadReplayCard('20261218', dependencies)
+    expect(card.data?.batches).toBe(1)
+    expect(card.data?.strategies).toBe(1)
+    expect(card.data?.symbols).toBe(1)
+    expect(card.data?.emptyStrategies).toBe(1)
+  })
+
+  it('每张卡 settle 即回调，不等待慢策略卡', async () => {
+    let releaseManifest: (rows: never[]) => void = () => {}
+    const getManifest = () => new Promise<never[]>((resolve) => { releaseManifest = resolve })
+    const onSettled = vi.fn()
+    const pending = loadHomeDashboard('20261218', deps({
+      getManifest,
+      getDayRuns: async () => [run()],
+    }), onSettled)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onSettled).toHaveBeenCalledWith('replay', expect.objectContaining({ status: 'ready' }))
+    expect(onSettled).not.toHaveBeenCalledWith('strategy', expect.anything())
+    releaseManifest([])
+    await pending
   })
 
   it('C 卡筛选 run_day；全局索引没有当日数据时回退当日 runs', async () => {
@@ -161,6 +193,24 @@ describe('首页卡片聚合', () => {
       expect(getZkfinDaily).not.toHaveBeenCalled()
     } finally {
       datasourceConfig.features.zkfin = original
+    }
+  })
+
+  it('首页探针在 zkfin 关闭时不请求 zkfin，并尊重 cacheBust=false', async () => {
+    const original = datasourceConfig.features.zkfin
+    datasourceConfig.features.zkfin = false
+    const strategy = vi.spyOn(dataRepository, 'getCatalogProbe').mockResolvedValue({
+      text: 'catalog', status: 'ok',
+    })
+    const zkfin = vi.spyOn(zkfinRepository, 'getCatalogProbe')
+    try {
+      await probeHomeCatalogs(false)
+      expect(strategy).toHaveBeenCalledWith(false, undefined)
+      expect(zkfin).not.toHaveBeenCalled()
+    } finally {
+      datasourceConfig.features.zkfin = original
+      strategy.mockRestore()
+      zkfin.mockRestore()
     }
   })
 

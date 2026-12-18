@@ -52,7 +52,7 @@ const metrics = computed(() => {
         </div>
       </div>
       <p v-if="card.data?.emptyStrategies" class="empty-note">
-        另有 {{ card.data.emptyStrategies }} 个策略未触发信号
+        另有 {{ card.data.emptyStrategies }} 个无信号回测分组已隐藏
       </p>
       <p v-else-if="!card.data?.groups.length" class="empty-note">当日有运行记录，但没有触发信号的策略</p>
     </div>

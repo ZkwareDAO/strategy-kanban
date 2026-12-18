@@ -22,6 +22,8 @@ describe('W10 路由兼容', () => {
     ['performance', 'performance'],
     ['backtest', 'discovery'],
     ['live', 'live'],
+    ['strategy', 'live'],
+    ['discovery', 'discovery'],
   ])('旧 /?tab=%s 跳到 /strategy?tab=%s', async (oldTab, newTab) => {
     const router = await makeRouter()
     await router.push({ path: '/', query: { tab: oldTab, date: '20261218', from: 'x' } })

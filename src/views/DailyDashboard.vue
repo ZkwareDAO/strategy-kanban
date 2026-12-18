@@ -10,10 +10,13 @@ import {
   getLatestHomeDay,
   loadHomeCard,
   loadHomeDashboard,
+  probeHomeCatalogs,
   type HomeDashboardCards,
 } from '@/services/dailyDashboard'
 import { dataRepository } from '@/data'
+import { datasourceConfig } from '@/data/config'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
+import { preferredCompactDate } from '@/utils/compactDate'
 import { useAppStore } from '@/stores/app'
 import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
 import { useAutoRefresh } from '@/services/autoRefresh'
@@ -57,14 +60,17 @@ async function loadAll(showSkeleton: boolean, clearCache = false) {
   if (!selectedDate.value) return
   if (clearCache) {
     dataRepository.clearCache()
-    zkfinRepository.clearCache()
+    if (datasourceConfig.features.zkfin) zkfinRepository.clearCache()
   }
   if (showSkeleton) cards.value = loadingCards()
   const sequence = ++requestSequence
   const day = selectedDate.value
-  const next = await loadHomeDashboard(day)
-  // 快速切日期时，旧请求不能覆盖新日期结果。
-  if (sequence === requestSequence && day === selectedDate.value) cards.value = next
+  await loadHomeDashboard(day, undefined, (kind, card) => {
+    // 每张卡 settle 即写回；快速切日期时旧卡不能覆盖新日期。
+    if (sequence === requestSequence && day === selectedDate.value) {
+      Object.assign(cards.value, { [kind]: card })
+    }
+  })
 }
 
 function changeDate(date: string) {
@@ -99,32 +105,21 @@ watch(() => refreshBus.homeVersion, (value, previous) => {
   if (value !== previous) void loadAll(false)
 })
 
-useAutoRefresh('home', async () => {
-  const [strategyCatalog, zkfinCatalog] = await Promise.all([
-    dataRepository.getCatalogProbe(true),
-    zkfinRepository.getCatalogProbe(true),
-  ])
-  if (strategyCatalog.status !== 'ok' && zkfinCatalog.status !== 'ok') {
-    return {
-      text: null,
-      status: strategyCatalog.status === 'error' || zkfinCatalog.status === 'error'
-        ? 'error' as const
-        : 'missing' as const,
-    }
-  }
-  return {
-    text: `${strategyCatalog.text ?? ''}\n${zkfinCatalog.text ?? ''}`,
-    status: 'ok' as const,
-  }
-}, async () => {
+useAutoRefresh('home', (signal) =>
+  probeHomeCatalogs(datasourceConfig.refresh.probeCacheBust, signal), async () => {
   dataRepository.clearCache()
-  zkfinRepository.clearCache()
+  if (datasourceConfig.features.zkfin) zkfinRepository.clearCache()
   notifyDomainChange('home')
 })
 
 onMounted(async () => {
   latestAvailable.value = await getLatestHomeDay()
-  const date = validDate(route.query.date) || latestAvailable.value || todayCompact()
+  const date = preferredCompactDate(
+    route.query.date,
+    appStore.date,
+    latestAvailable.value,
+    todayCompact(),
+  )
   selectedDate.value = date
   appStore.setDate(date)
   if (route.query.date !== date) {

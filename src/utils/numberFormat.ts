@@ -26,7 +26,10 @@ export function formatSignedAmount(value: number | null | undefined): string {
   return formatAmount(value)
 }
 
-/** 比率字段使用小数契约：0.0164 => +1.64% */
+/**
+ * 比率字段使用小数契约：0.0164 => +1.64%。
+ * zkfin pnl_pct 已于 2026-12-18 拍板为比率小数（0.05 = 5%），不要按百分数解析。
+ */
 export function formatPct(value: number | null | undefined, signed = false): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   const prefix = signed && value > 0 ? '+' : ''

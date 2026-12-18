@@ -6,6 +6,7 @@ import type {
   ZkfinDebt,
   ZkfinPortfolio,
   ZkfinRiskWarning,
+  ZkfinBundleBlock,
 } from '@/models/zkfin'
 import {
   aggregatePortfolios,
@@ -19,7 +20,10 @@ const props = defineProps<{
   portfolios: ZkfinPortfolio[]
   previousPortfolios: ZkfinPortfolio[]
   debts: ZkfinDebt[]
+  errors?: Partial<Record<ZkfinBundleBlock, string>>
 }>()
+
+defineEmits<{ retry: [] }>()
 
 const portfolioQuery = ref('')
 const parentFilter = ref('')
@@ -121,7 +125,11 @@ function portfolioChange(item: PortfolioGroup): string {
         </span>
       </div>
 
-      <template v-if="analysis">
+      <div v-if="errors?.analysis" class="block-error" role="alert">
+        <span>{{ errors.analysis }}</span>
+        <button type="button" @click="$emit('retry')">重试</button>
+      </div>
+      <template v-else-if="analysis">
         <p v-if="analysis.summary.text" class="analysis-summary">{{ analysis.summary.text }}</p>
         <div class="attribution-grid">
           <div><span>净资产较昨日</span><strong :class="trendClass(analysis.summary.netAssetsChange)">{{ formatSignedAmount(analysis.summary.netAssetsChange) }}</strong></div>
@@ -217,7 +225,11 @@ function portfolioChange(item: PortfolioGroup): string {
         <h2>风险提示</h2>
         <span :class="{ 'risk-count': risks.length }">{{ risks.length }} 条</span>
       </div>
-      <div v-if="riskGroups.length" class="risk-groups">
+      <div v-if="errors?.risks" class="block-error" role="alert">
+        <span>{{ errors.risks }}</span>
+        <button type="button" @click="$emit('retry')">重试</button>
+      </div>
+      <div v-else-if="riskGroups.length" class="risk-groups">
         <details v-for="[category, items] in riskGroups" :key="category" class="risk-category" open>
           <summary>{{ category }} <span>{{ items.length }}</span></summary>
           <details v-for="risk in items" :key="risk.id || risk.content" class="risk-item">
@@ -244,6 +256,10 @@ function portfolioChange(item: PortfolioGroup): string {
           </select>
           <label class="check-filter"><input v-model="onlyMovers" type="checkbox" /> 净值变动超 1%</label>
         </div>
+        <div v-if="errors?.portfolios" class="block-error" role="alert">
+          <span>{{ errors.portfolios }}</span>
+          <button type="button" @click="$emit('retry')">重试</button>
+        </div>
         <div class="table-wrap portfolio-table">
           <table>
             <thead><tr><th>组合</th><th>母组合</th><th>市值 (U)</th><th>较上一可用日</th></tr></thead>
@@ -268,6 +284,10 @@ function portfolioChange(item: PortfolioGroup): string {
             <option value="">全部币种</option>
             <option v-for="currency in debtCurrencies" :key="currency" :value="currency">{{ currency }}</option>
           </select>
+        </div>
+        <div v-if="errors?.debts" class="block-error" role="alert">
+          <span>{{ errors.debts }}</span>
+          <button type="button" @click="$emit('retry')">重试</button>
         </div>
         <div v-if="debtTotals.length" class="debt-totals">
           <span v-for="[currency, total] in debtTotals" :key="currency">
@@ -296,6 +316,8 @@ function portfolioChange(item: PortfolioGroup): string {
 
 <style scoped lang="scss">
 .analysis-tab { display: flex; flex-direction: column; gap: 18px; }
+.block-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #b91c1c; font-size: 12px; }
+.block-error button { border: 1px solid #fca5a5; background: white; color: #b91c1c; border-radius: 5px; padding: 3px 10px; cursor: pointer; }
 .panel { padding: 20px 22px; background: white; border: 1px solid #eaf0f7; border-radius: 14px; scroll-margin-top: 84px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .panel-heading h2 { font-size: 16px; }

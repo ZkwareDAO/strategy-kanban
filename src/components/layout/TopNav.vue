@@ -26,6 +26,10 @@ const currentDate = computed(() => {
     : ''
 })
 
+const isMainDashboard = computed(() =>
+  ['Home', 'Strategy', 'Zkfin'].includes(String(route.name)),
+)
+
 const refreshDomain = computed<RefreshDomain>(() => {
   if (route.name === 'Zkfin') return 'zkfin'
   if (route.name === 'Home') return 'home'
@@ -76,10 +80,10 @@ function isActive(key: string): boolean {
       </nav>
       <div class="nav-actions">
         <span v-if="currentDate" class="data-date" title="当前数据日期">{{ currentDate }}</span>
-        <span class="auto-refresh-status" :class="refreshBus.autoStatus[refreshDomain]" :title="lastProbeText">
+        <span v-if="isMainDashboard" class="auto-refresh-status" :class="refreshBus.autoStatus[refreshDomain]" :title="lastProbeText">
           {{ autoRefreshText }}
         </span>
-        <button class="refresh-btn" type="button" title="清除缓存并刷新当前数据" @click="requestManualRefresh">
+        <button v-if="isMainDashboard" class="refresh-btn" type="button" title="清除缓存并刷新当前数据" @click="requestManualRefresh">
           刷新
         </button>
       </div>
