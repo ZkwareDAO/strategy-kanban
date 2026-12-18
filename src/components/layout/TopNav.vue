@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { datasourceConfig } from '@/data/config'
-import { requestManualRefresh } from '@/services/refreshBus'
+import { refreshBus, requestManualRefresh, type RefreshDomain } from '@/services/refreshBus'
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -24,6 +24,26 @@ const currentDate = computed(() => {
   return /^\d{8}$/.test(compact)
     ? `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`
     : ''
+})
+
+const refreshDomain = computed<RefreshDomain>(() => {
+  if (route.name === 'Zkfin') return 'zkfin'
+  if (route.name === 'Home') return 'home'
+  return 'strategy'
+})
+
+const autoRefreshText = computed(() => {
+  const status = refreshBus.autoStatus[refreshDomain.value]
+  if (status === 'unavailable') return '自动刷新不可用'
+  if (status === 'paused') return '后台已暂停'
+  if (status === 'off') return '自动刷新已关'
+  const seconds = Math.round(datasourceConfig.refresh.intervalMs / 1000)
+  return `${seconds} 秒自动探测（待拍板）`
+})
+
+const lastProbeText = computed(() => {
+  const value = refreshBus.lastProbeAt[refreshDomain.value]
+  return value ? `最近探测：${new Date(value).toLocaleTimeString('zh-CN')}` : '尚未探测'
 })
 
 function isActive(key: string): boolean {
@@ -56,6 +76,9 @@ function isActive(key: string): boolean {
       </nav>
       <div class="nav-actions">
         <span v-if="currentDate" class="data-date" title="当前数据日期">{{ currentDate }}</span>
+        <span class="auto-refresh-status" :class="refreshBus.autoStatus[refreshDomain]" :title="lastProbeText">
+          {{ autoRefreshText }}
+        </span>
         <button class="refresh-btn" type="button" title="清除缓存并刷新当前数据" @click="requestManualRefresh">
           刷新
         </button>
@@ -143,6 +166,15 @@ function isActive(key: string): boolean {
   font-size: 13px;
 }
 
+.auto-refresh-status {
+  color: #94a3b8;
+  font-size: 12px;
+  white-space: nowrap;
+
+  &.unavailable { color: #c2410c; }
+  &.on { color: #0f766e; }
+}
+
 .refresh-btn {
   height: 34px;
   padding: 0 15px;
@@ -157,6 +189,10 @@ function isActive(key: string): boolean {
     color: #2563eb;
     background: #f8fbff;
   }
+}
+
+@media (max-width: 1180px) {
+  .auto-refresh-status { display: none; }
 }
 
 @media (max-width: 760px) {

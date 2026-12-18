@@ -83,6 +83,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { dataRepository } from '@/data'
+import { refreshBus } from '@/services/refreshBus'
 import {
   groupBacktestRuns,
   loadBacktestRuns,
@@ -235,6 +236,13 @@ async function loadRows() {
 }
 
 onMounted(loadRows)
+
+watch(
+  () => [refreshBus.manualVersion, refreshBus.strategyVersion],
+  (value, previous) => {
+    if (value !== previous) void loadRows()
+  },
+)
 </script>
 
 <style scoped lang="scss">

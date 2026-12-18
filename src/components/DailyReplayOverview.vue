@@ -103,6 +103,7 @@ import {
   type BacktestRunGroupRow,
 } from '@/services/backtestRuns'
 import { getLatestCatalogDay } from '@/services/catalog'
+import { refreshBus } from '@/services/refreshBus'
 import { formatSymbol } from '@/utils/display'
 import { compactDaysAgo } from '@/utils/compactDate'
 import DateStepper from '@/components/common/DateStepper.vue'
@@ -345,6 +346,13 @@ onMounted(async () => {
   }
   await loadRows()
 })
+
+watch(
+  () => [refreshBus.manualVersion, refreshBus.strategyVersion],
+  (value, previous) => {
+    if (value !== previous) void loadRows()
+  },
+)
 </script>
 
 <style scoped lang="scss">

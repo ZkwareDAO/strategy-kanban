@@ -1,0 +1,158 @@
+import { onBeforeUnmount, onMounted } from 'vue'
+import { datasourceConfig } from '@/data/config'
+import { refreshBus, type RefreshDomain } from './refreshBus'
+
+export type AutoRefreshStatus = 'on' | 'off' | 'paused' | 'unavailable'
+
+export interface AutoRefreshOptions {
+  probe: () => Promise<string | null>
+  onChange: () => void | Promise<void>
+  intervalMs: number
+  enabled?: boolean
+  onStatus?: (status: AutoRefreshStatus) => void
+  onProbe?: () => void
+}
+
+function fingerprint(text: string): string {
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`
+}
+
+/** 单域轮询调度器；只在可见时探测，内容变化才重拉当前视图。 */
+export class AutoRefreshScheduler {
+  private readonly options: AutoRefreshOptions
+  private timer: ReturnType<typeof setInterval> | null = null
+  private fingerprint: string | null = null
+  private epoch = 0
+  private probeSequence = 0
+  private probing = false
+  private unavailable = false
+  private listening = false
+  private status: AutoRefreshStatus = 'off'
+
+  constructor(options: AutoRefreshOptions) {
+    this.options = options
+  }
+
+  private visibility(): DocumentVisibilityState {
+    return typeof document === 'undefined' ? 'visible' : document.visibilityState
+  }
+
+  private setStatus(status: AutoRefreshStatus) {
+    this.status = status
+    this.options.onStatus?.(status)
+  }
+
+  private clearTimer() {
+    if (this.timer !== null) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  }
+
+  private handleVisibility = () => {
+    if (this.unavailable || this.status === 'off') return
+    if (this.visibility() === 'hidden') {
+      this.clearTimer()
+      this.setStatus('paused')
+      return
+    }
+    this.startTimer()
+    this.setStatus('on')
+    void this.probe()
+  }
+
+  private startTimer() {
+    this.clearTimer()
+    this.timer = setInterval(() => void this.probe(), this.options.intervalMs)
+  }
+
+  start() {
+    if ((this.options.enabled ?? true) === false || this.options.intervalMs <= 0) {
+      this.setStatus('off')
+      return
+    }
+    this.epoch += 1
+    this.unavailable = false
+    if (typeof document !== 'undefined' && !this.listening) {
+      document.addEventListener('visibilitychange', this.handleVisibility)
+      this.listening = true
+    }
+    if (this.visibility() === 'hidden') {
+      this.setStatus('paused')
+      return
+    }
+    this.setStatus('on')
+    this.startTimer()
+    void this.probe()
+  }
+
+  stop() {
+    this.epoch += 1
+    this.probeSequence += 1
+    this.probing = false
+    this.clearTimer()
+    if (typeof document !== 'undefined' && this.listening) {
+      document.removeEventListener('visibilitychange', this.handleVisibility)
+      this.listening = false
+    }
+    this.setStatus('off')
+  }
+
+  async probe(): Promise<void> {
+    if (this.visibility() === 'hidden' || this.unavailable || this.probing) return
+    const epoch = this.epoch
+    const sequence = ++this.probeSequence
+    this.probing = true
+    try {
+      const text = await this.options.probe()
+      if (epoch !== this.epoch || sequence !== this.probeSequence) return
+      this.options.onProbe?.()
+      if (text === null || text.trim() === '') {
+        this.unavailable = true
+        this.clearTimer()
+        this.setStatus('unavailable')
+        return
+      }
+      const nextFingerprint = fingerprint(text)
+      if (this.fingerprint !== null && nextFingerprint !== this.fingerprint) {
+        await this.options.onChange()
+        if (epoch !== this.epoch || sequence !== this.probeSequence) return
+      }
+      this.fingerprint = nextFingerprint
+    } catch {
+      // 轮询失败静默跳过，保留现有视图，下一轮继续。
+    } finally {
+      if (sequence === this.probeSequence) this.probing = false
+    }
+  }
+}
+
+export function useAutoRefresh(
+  domain: RefreshDomain,
+  probe: () => Promise<string | null>,
+  onChange: () => void | Promise<void>,
+) {
+  let scheduler: AutoRefreshScheduler | null = null
+
+  onMounted(() => {
+    scheduler = new AutoRefreshScheduler({
+      probe,
+      onChange,
+      intervalMs: datasourceConfig.refresh.intervalMs,
+      enabled: datasourceConfig.refresh.enabled,
+      onStatus: (status) => { refreshBus.autoStatus[domain] = status },
+      onProbe: () => { refreshBus.lastProbeAt[domain] = new Date().toISOString() },
+    })
+    scheduler.start()
+  })
+
+  onBeforeUnmount(() => {
+    scheduler?.stop()
+    scheduler = null
+  })
+}

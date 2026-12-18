@@ -15,7 +15,8 @@ import {
 import { dataRepository } from '@/data'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
 import { useAppStore } from '@/stores/app'
-import { refreshBus } from '@/services/refreshBus'
+import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
+import { useAutoRefresh } from '@/services/autoRefresh'
 
 const route = useRoute()
 const router = useRouter()
@@ -91,16 +92,25 @@ watch(() => route.query.date, (value) => {
   if (date && date !== selectedDate.value) changeDate(date)
 })
 
-watch(
-  () => [refreshBus.manualVersion, refreshBus.homeVersion],
-  ([manual, auto], previous) => {
-    if (!previous) return
-    const changed = manual !== previous[0]
-      ? refreshBus.manualVersion
-      : refreshBus.homeVersion
-    if (changed) void loadAll(false, manual !== previous[0])
-  },
-)
+watch(() => refreshBus.manualVersion, (value, previous) => {
+  if (value !== previous) void loadAll(false, true)
+})
+watch(() => refreshBus.homeVersion, (value, previous) => {
+  if (value !== previous) void loadAll(false)
+})
+
+useAutoRefresh('home', async () => {
+  const [strategyCatalog, zkfinCatalog] = await Promise.all([
+    dataRepository.getCatalogText(true),
+    zkfinRepository.getCatalogText(true),
+  ])
+  if (strategyCatalog === null && zkfinCatalog === null) return null
+  return `${strategyCatalog ?? ''}\n${zkfinCatalog ?? ''}`
+}, async () => {
+  dataRepository.clearCache()
+  zkfinRepository.clearCache()
+  notifyDomainChange('home')
+})
 
 onMounted(async () => {
   latestAvailable.value = await getLatestHomeDay()

@@ -128,10 +128,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { dataRepository } from '@/data'
+import { refreshBus } from '@/services/refreshBus'
 import { loadOrderPositions } from '@/services/livePerformance'
 import { getLatestCatalogDay } from '@/services/catalog'
 import { filterPositionsByTradingMode, type SelectableMode } from '@/utils/modeFilter'
@@ -447,6 +448,14 @@ onMounted(async () => {
   await initDefaultRange()
   fetchData()
 })
+
+// 自动/手动刷新只替换原始仓位，不重建筛选区、日期范围或分页状态。
+watch(
+  () => [refreshBus.manualVersion, refreshBus.strategyVersion],
+  (value, previous) => {
+    if (value !== previous) void fetchData()
+  },
+)
 </script>
 
 <style scoped lang="scss">

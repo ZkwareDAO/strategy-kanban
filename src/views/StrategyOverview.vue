@@ -47,6 +47,9 @@ import { useStrategyStore } from '@/stores/strategy'
 import { useAppStore } from '@/stores/app'
 import { loadOrderPositions } from '@/services/livePerformance'
 import { getLatestCatalogDay } from '@/services/catalog'
+import { dataRepository } from '@/data'
+import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
+import { useAutoRefresh } from '@/services/autoRefresh'
 import { splitRealizedAndOpen } from '@/utils/positionSplit'
 import type { StrategyPerformance, OrderPosition } from '@/models/performance'
 import StrategyList from '@/components/strategy/StrategyList.vue'
@@ -229,6 +232,28 @@ watch(() => appStore.date, (date) => {
     void router.replace({ query: { ...route.query, date } })
   }
 })
+
+watch(() => refreshBus.manualVersion, (value, previous) => {
+  if (value === previous) return
+  dataRepository.clearCache()
+  if (activeTab.value === 'live' && selectedDate.value) {
+    void handleDateChange(selectedDate.value)
+  }
+})
+watch(() => refreshBus.strategyVersion, (value, previous) => {
+  if (value !== previous && activeTab.value === 'live' && selectedDate.value) {
+    void handleDateChange(selectedDate.value)
+  }
+})
+
+useAutoRefresh(
+  'strategy',
+  () => dataRepository.getCatalogText(true),
+  async () => {
+    dataRepository.clearCache()
+    notifyDomainChange('strategy')
+  },
+)
 </script>
 
 <style scoped lang="scss">

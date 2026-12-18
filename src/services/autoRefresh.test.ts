@@ -1,0 +1,92 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AutoRefreshScheduler } from './autoRefresh'
+
+function setVisibility(value: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+async function flush() {
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+describe('AutoRefreshScheduler', () => {
+  let scheduler: AutoRefreshScheduler | null = null
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+  })
+
+  afterEach(() => {
+    scheduler?.stop()
+    scheduler = null
+    vi.useRealTimers()
+  })
+
+  it('探针未变化时不触发 onChange，变化后只触发一次', async () => {
+    const probe = vi.fn(async () => 'day,updated_at\n20261218,2026-12-18T00:00:00Z\n')
+    const onChange = vi.fn(async () => {})
+    scheduler = new AutoRefreshScheduler({ probe, onChange, intervalMs: 30000 })
+    scheduler.start()
+    await flush()
+    expect(onChange).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(onChange).not.toHaveBeenCalled()
+    probe.mockResolvedValue('day,updated_at\n20261218,2026-12-18T00:01:00Z\n')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('intervalMs=0 关闭自动刷新且不发探针', async () => {
+    const probe = vi.fn(async () => 'catalog')
+    const onStatus = vi.fn()
+    scheduler = new AutoRefreshScheduler({ probe, onChange: vi.fn(), intervalMs: 0, onStatus })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(probe).not.toHaveBeenCalled()
+    expect(onStatus).toHaveBeenCalledWith('off')
+  })
+
+  it('后台暂停计时，回前台立即探测', async () => {
+    const probe = vi.fn(async () => 'catalog')
+    scheduler = new AutoRefreshScheduler({ probe, onChange: vi.fn(), intervalMs: 30000 })
+    scheduler.start()
+    await flush()
+    expect(probe).toHaveBeenCalledTimes(1)
+
+    setVisibility('hidden')
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(probe).toHaveBeenCalledTimes(1)
+
+    setVisibility('visible')
+    await flush()
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('探针 404/空值后静默停用自动刷新并标记 unavailable', async () => {
+    const probe = vi.fn(async () => null)
+    const onStatus = vi.fn()
+    scheduler = new AutoRefreshScheduler({ probe, onChange: vi.fn(), intervalMs: 30000, onStatus })
+    scheduler.start()
+    await flush()
+    expect(onStatus).toHaveBeenCalledWith('unavailable')
+    await vi.advanceTimersByTimeAsync(90000)
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('停止后返回的旧探针结果不能触发刷新', async () => {
+    let resolveProbe: (value: string) => void = () => {}
+    const probe = vi.fn(() => new Promise<string>((resolve) => { resolveProbe = resolve }))
+    const onChange = vi.fn()
+    scheduler = new AutoRefreshScheduler({ probe, onChange, intervalMs: 30000 })
+    scheduler.start()
+    scheduler.stop()
+    resolveProbe('new catalog')
+    await flush()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})

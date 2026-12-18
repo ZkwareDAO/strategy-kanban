@@ -7,7 +7,8 @@ import AnalysisRiskPortfolio from '@/components/zkfin/AnalysisRiskPortfolio.vue'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
 import { datasourceConfig } from '@/data/config'
 import { useAppStore } from '@/stores/app'
-import { refreshBus } from '@/services/refreshBus'
+import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
+import { useAutoRefresh } from '@/services/autoRefresh'
 import { compactToIso, isoToCompact } from '@/services/zkfinDashboard'
 import type { ZkfinDailyRow, ZkfinDayBundle } from '@/models/zkfin'
 
@@ -140,6 +141,15 @@ watch(() => refreshBus.manualVersion, (value, previous) => {
 watch(() => refreshBus.zkfinVersion, (value, previous) => {
   if (value !== previous) void loadDay(false)
 })
+
+useAutoRefresh(
+  'zkfin',
+  () => zkfinRepository.getCatalogText(true),
+  async () => {
+    zkfinRepository.clearCache()
+    notifyDomainChange('zkfin')
+  },
+)
 
 onMounted(async () => {
   if (!enabled) {
