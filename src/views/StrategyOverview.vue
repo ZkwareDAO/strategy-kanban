@@ -7,14 +7,14 @@
 
     <!-- 模式切换 -->
     <el-tabs v-model="activeTab" class="mode-tabs">
-      <el-tab-pane label="每日收益" name="strategy" />
+      <el-tab-pane label="每日收益" name="live" />
       <el-tab-pane label="每日回放" name="replay" />
       <el-tab-pane label="区间统计" name="performance" />
-      <el-tab-pane label="策略发现" name="backtest" />
+      <el-tab-pane label="策略发现" name="discovery" />
     </el-tabs>
 
     <!-- 回测详情 -->
-    <backtest-overview v-if="activeTab === 'backtest'" />
+    <backtest-overview v-if="activeTab === 'discovery'" />
 
     <!-- 每日回放 -->
     <daily-replay-overview v-else-if="activeTab === 'replay'" />
@@ -59,8 +59,23 @@ const route = useRoute()
 const strategyStore = useStrategyStore()
 const appStore = useAppStore()
 
-const selectedDate = ref('')
-const activeTab = ref<'strategy' | 'backtest' | 'performance' | 'replay'>('strategy')
+type StrategyTab = 'live' | 'replay' | 'performance' | 'discovery'
+
+function normalizeTab(value: unknown): StrategyTab {
+  if (value === 'replay' || value === 'performance' || value === 'discovery') return value
+  if (value === 'backtest') return 'discovery'
+  return 'live'
+}
+
+function validDate(value: unknown): string {
+  return typeof value === 'string' && /^\d{8}$/.test(value) ? value : ''
+}
+
+const initialDate = validDate(route.query.date) || appStore.date
+if (validDate(initialDate)) appStore.setDate(initialDate)
+
+const selectedDate = ref(validDate(initialDate))
+const activeTab = ref<StrategyTab>(normalizeTab(route.query.tab))
 const orderPositions = ref<OrderPosition[]>([])
 
 /**
@@ -121,6 +136,9 @@ async function loadPerformance(date: string) {
 async function handleDateChange(date: string) {
   selectedDate.value = date
   appStore.setDate(date)
+  if (route.query.date !== date) {
+    void router.replace({ query: { ...route.query, date } })
+  }
   // 必须先拿到 manifest，才能知道当天有哪些策略目录
   await strategyStore.fetchRuntimes(date)
   await loadPerformance(date)
@@ -160,15 +178,11 @@ function handleViewPerformance(strategy: string) {
 }
 
 onMounted(async () => {
-  // 从详情页返回时，通过 query.tab 恢复到对应 tab
-  const tabParam = route.query.tab as string
-  if (tabParam === 'backtest' || tabParam === 'performance' || tabParam === 'replay') {
-    activeTab.value = tabParam
-  }
-
-  // 如果 appStore 已经有日期（从详情页返回），使用之前选择的日期
-  // 否则默认选择昨天的日期
-  if (appStore.date) {
+  // URL 是日期与 Tab 的权威来源；store 仅用于跨 Tab、跨详情页记忆。
+  const routeDate = validDate(route.query.date)
+  if (routeDate) {
+    await handleDateChange(routeDate)
+  } else if (appStore.date) {
     await handleDateChange(appStore.date)
   } else {
     // 默认对齐数据最新一天，避免离线数据滞后时打开就是空态
@@ -180,25 +194,39 @@ onMounted(async () => {
   }
 })
 
+watch(() => route.query.tab, (tab) => {
+  const next = normalizeTab(tab)
+  if (next !== activeTab.value) activeTab.value = next
+})
+
+watch(() => route.query.date, (date) => {
+  const next = validDate(date)
+  if (next && next !== selectedDate.value && activeTab.value === 'live') {
+    void handleDateChange(next)
+  }
+})
+
 /**
  * 同步当前 tab 到 URL query.tab，使刷新/返回时能恢复正确 tab。
- * - strategy：移除 query.tab（避免残留 performance/backtest/replay）
+ * - live：写入 tab=live，兼容旧默认地址的显式表达
  * - 其余：写入 query.tab
  *
  * 切回「每日收益」时顺带对齐日期：「每日回放」共用 appStore.date，
  * 用户在那边翻过日期后，这边若仍显示旧日期会造成两个 tab 数据口径不一致。
  */
 watch(activeTab, async (tab) => {
-  const query = { ...route.query }
-  if (tab === 'strategy') {
-    delete query.tab
-  } else {
-    query.tab = tab
-  }
-  router.replace({ query })
+  const query = { ...route.query, tab }
+  await router.replace({ query })
 
-  if (tab === 'strategy' && appStore.date && appStore.date !== selectedDate.value) {
+  if (tab === 'live' && appStore.date && appStore.date !== selectedDate.value) {
     await handleDateChange(appStore.date)
+  }
+})
+
+// 回放在子组件中改日期时同步到 URL；不重建子组件，保留其筛选与分页。
+watch(() => appStore.date, (date) => {
+  if (validDate(date) && route.query.date !== date) {
+    void router.replace({ query: { ...route.query, date } })
   }
 })
 </script>

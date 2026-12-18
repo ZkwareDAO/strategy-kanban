@@ -391,7 +391,10 @@ function goBack() {
     return
   }
   // 无历史时回到来源 tab，而非固定的策略发现
-  router.push({ path: '/', query: { tab: isReplay ? 'replay' : 'backtest' } })
+  router.push({
+    path: '/strategy',
+    query: { tab: isReplay ? 'replay' : 'discovery', date: day },
+  })
 }
 
 onMounted(loadData)

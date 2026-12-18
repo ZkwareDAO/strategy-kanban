@@ -2,8 +2,21 @@ import rawConfig from '../../datasource.config.json'
 import { DEFAULT_PATHS, type OverridablePathKey } from './contract'
 
 export interface DatasourceDataConfig {
+  workspaceBaseUrl: string
   frontendBaseUrl: string
   klineBaseUrl: string
+  zkfinBaseUrl: string
+}
+
+export interface DatasourceRefreshConfig {
+  enabled: boolean
+  /** 开发默认 30 秒；该间隔仍待需求 #4 拍板，部署前必须确认 */
+  intervalMs: number
+  probeCacheBust: boolean
+}
+
+export interface DatasourceFeaturesConfig {
+  zkfin: boolean
 }
 
 export interface DatasourceKlineConfig {
@@ -22,18 +35,24 @@ export interface DatasourceConfig {
   data: DatasourceDataConfig
   kline: DatasourceKlineConfig
   paths: DatasourcePaths
+  refresh: DatasourceRefreshConfig
+  features: DatasourceFeaturesConfig
 }
 
 /** 环境变量覆盖项，便于不同部署环境指向不同数据根 */
 export interface DatasourceEnv {
   frontendBaseUrl?: string
   klineBaseUrl?: string
+  zkfinBaseUrl?: string
+  refreshIntervalMs?: number
 }
 
 export const DEFAULT_CONFIG: DatasourceConfig = {
   data: {
-    frontendBaseUrl: '/frontend-data',
-    klineBaseUrl: '/kline-data',
+    workspaceBaseUrl: '/zkfin-workspace',
+    frontendBaseUrl: '/zkfin-workspace/frontend-data',
+    klineBaseUrl: '/zkfin-workspace/kline-data',
+    zkfinBaseUrl: '/zkfin-workspace/zkfin-data',
   },
   kline: {
     basePeriod: '1m',
@@ -45,6 +64,15 @@ export const DEFAULT_CONFIG: DatasourceConfig = {
   paths: {
     ...DEFAULT_PATHS,
     overrides: {},
+  },
+  refresh: {
+    enabled: true,
+    // 待拍板 #4：仅作为本地开发默认，不代表生产验收间隔
+    intervalMs: 30000,
+    probeCacheBust: true,
+  },
+  features: {
+    zkfin: true,
   },
 }
 
@@ -64,6 +92,16 @@ function pickPositiveNumber(value: unknown, fallback: number): number {
 
 function pickBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
+}
+
+function pickNonNegativeNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : fallback
+}
+
+function resolveDomain(workspace: string, domain: string): string {
+  return workspace ? `${workspace}/${domain}` : `/${domain}`
 }
 
 function pickOverrides(value: unknown): Partial<Record<OverridablePathKey, string>> {
@@ -88,6 +126,16 @@ export function normalizeConfig(raw: unknown, env: DatasourceEnv = {}): Datasour
   const data = isRecord(source.data) ? source.data : {}
   const kline = isRecord(source.kline) ? source.kline : {}
   const paths = isRecord(source.paths) ? source.paths : {}
+  const refresh = isRecord(source.refresh) ? source.refresh : {}
+  const features = isRecord(source.features) ? source.features : {}
+
+  const workspaceBaseUrl =
+    typeof data.workspaceBaseUrl === 'string'
+      ? data.workspaceBaseUrl.trim().replace(/\/+$/, '')
+      : DEFAULT_CONFIG.data.workspaceBaseUrl
+  const defaultFrontend = resolveDomain(workspaceBaseUrl, 'frontend-data')
+  const defaultKline = resolveDomain(workspaceBaseUrl, 'kline-data')
+  const defaultZkfin = resolveDomain(workspaceBaseUrl, 'zkfin-data')
 
   const resolvedPaths = { ...DEFAULT_PATHS }
   for (const key of Object.keys(DEFAULT_PATHS) as OverridablePathKey[]) {
@@ -96,14 +144,13 @@ export function normalizeConfig(raw: unknown, env: DatasourceEnv = {}): Datasour
 
   return {
     data: {
+      workspaceBaseUrl,
       frontendBaseUrl: pickString(
         env.frontendBaseUrl ?? data.frontendBaseUrl,
-        DEFAULT_CONFIG.data.frontendBaseUrl,
+        defaultFrontend,
       ),
-      klineBaseUrl: pickString(
-        env.klineBaseUrl ?? data.klineBaseUrl,
-        DEFAULT_CONFIG.data.klineBaseUrl,
-      ),
+      klineBaseUrl: pickString(env.klineBaseUrl ?? data.klineBaseUrl, defaultKline),
+      zkfinBaseUrl: pickString(env.zkfinBaseUrl ?? data.zkfinBaseUrl, defaultZkfin),
     },
     kline: {
       basePeriod: pickString(kline.basePeriod, DEFAULT_CONFIG.kline.basePeriod),
@@ -122,6 +169,20 @@ export function normalizeConfig(raw: unknown, env: DatasourceEnv = {}): Datasour
       ...resolvedPaths,
       overrides: pickOverrides(paths.overrides),
     },
+    refresh: {
+      enabled: pickBoolean(refresh.enabled, DEFAULT_CONFIG.refresh.enabled),
+      intervalMs: pickNonNegativeNumber(
+        env.refreshIntervalMs ?? refresh.intervalMs,
+        DEFAULT_CONFIG.refresh.intervalMs,
+      ),
+      probeCacheBust: pickBoolean(
+        refresh.probeCacheBust,
+        DEFAULT_CONFIG.refresh.probeCacheBust,
+      ),
+    },
+    features: {
+      zkfin: pickBoolean(features.zkfin, DEFAULT_CONFIG.features.zkfin),
+    },
   }
 }
 
@@ -130,4 +191,6 @@ export const datasourceConfig: DatasourceConfig = normalizeConfig(rawConfig, {
   // 静态访问，确保 Vite 在 dev/build 都能替换 import.meta.env
   frontendBaseUrl: import.meta.env.VITE_DATA_FRONTEND_BASE_URL,
   klineBaseUrl: import.meta.env.VITE_DATA_KLINE_BASE_URL,
+  zkfinBaseUrl: import.meta.env.VITE_DATA_ZKFIN_BASE_URL,
+  refreshIntervalMs: Number(import.meta.env.VITE_REFRESH_INTERVAL_MS),
 })

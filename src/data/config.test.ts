@@ -47,4 +47,33 @@ describe('data/config', () => {
     expect(normalizeConfig(null)).toEqual(DEFAULT_CONFIG)
     expect(normalizeConfig('nope')).toEqual(DEFAULT_CONFIG)
   })
+
+  it('按 workspace 派生三域地址，显式域优先', () => {
+    const config = normalizeConfig({
+      data: {
+        workspaceBaseUrl: '/zkfin-workspace/',
+        zkfinBaseUrl: '/custom-zkfin',
+      },
+    })
+
+    expect(config.data.workspaceBaseUrl).toBe('/zkfin-workspace')
+    expect(config.data.frontendBaseUrl).toBe('/zkfin-workspace/frontend-data')
+    expect(config.data.klineBaseUrl).toBe('/zkfin-workspace/kline-data')
+    expect(config.data.zkfinBaseUrl).toBe('/custom-zkfin')
+  })
+
+  it('workspace 显式为空时回退各域根路径', () => {
+    const config = normalizeConfig({ data: { workspaceBaseUrl: '' } })
+    expect(config.data.frontendBaseUrl).toBe('/frontend-data')
+    expect(config.data.klineBaseUrl).toBe('/kline-data')
+    expect(config.data.zkfinBaseUrl).toBe('/zkfin-data')
+  })
+
+  it('刷新默认 30 秒且可关闭，zkfin 默认启用', () => {
+    const config = normalizeConfig({ refresh: { intervalMs: 0 } })
+    expect(config.refresh.intervalMs).toBe(0)
+    expect(config.refresh.enabled).toBe(true)
+    expect(config.refresh.probeCacheBust).toBe(true)
+    expect(config.features.zkfin).toBe(true)
+  })
 })

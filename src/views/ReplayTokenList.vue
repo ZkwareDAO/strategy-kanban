@@ -222,7 +222,7 @@ function goBack() {
     router.back()
     return
   }
-  router.push({ path: '/', query: { tab: 'replay' } })
+  router.push({ path: '/strategy', query: { tab: 'replay', date: day } })
 }
 
 onMounted(fetchData)

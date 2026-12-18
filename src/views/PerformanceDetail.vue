@@ -261,8 +261,16 @@ function goBack() {
     router.back()
     return
   }
-  // 无历史时兜底：按来源 tab 回到首页对应 tab
-  router.push({ path: '/', query: { tab: fromTab } })
+  // 无历史时兜底：按来源 tab 回到策略看板，并恢复原区间与模式
+  router.push({
+    path: '/strategy',
+    query: {
+      tab: fromTab === 'strategy' ? 'live' : 'performance',
+      from: dateFrom,
+      to: dateTo,
+      modes: route.query.modes,
+    },
+  })
 }
 
 onMounted(fetchData)

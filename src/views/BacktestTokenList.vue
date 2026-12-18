@@ -233,7 +233,7 @@ function goBack() {
     router.back()
     return
   }
-  router.push({ path: '/', query: { tab: 'backtest' } })
+  router.push({ path: '/strategy', query: { tab: 'discovery', date: day } })
 }
 
 onMounted(fetchData)
