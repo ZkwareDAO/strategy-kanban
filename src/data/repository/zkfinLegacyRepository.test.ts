@@ -348,7 +348,9 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     await Promise.resolve()
     rangeController.abort()
     await expect(rangePromise).rejects.toMatchObject({ name: 'AbortError' })
-    expect(fetchTextWithStatus.mock.calls[0][1]).toBe(rangeController.signal)
+    // 底层请求绑定内部 controller，而不是首个调用方 signal；无等待者时被中止。
+    expect(fetchTextWithStatus.mock.calls[0][1]).not.toBe(rangeController.signal)
+    expect(fetchTextWithStatus.mock.calls[0][1]?.aborted).toBe(true)
     // selected 目录即被取消，不会继续扇出 90 个目录请求。
     expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
 
@@ -357,7 +359,106 @@ describe('ZkfinDataRepository legacy-markdown 源', () => {
     await Promise.resolve()
     ytdController.abort()
     await expect(ytdPromise).rejects.toMatchObject({ name: 'AbortError' })
-    expect(fetchTextWithStatus.mock.calls.at(-1)?.[1]).toBe(ytdController.signal)
+    const ytdCall = fetchTextWithStatus.mock.calls.at(-1)
+    expect(ytdCall?.[1]).not.toBe(ytdController.signal)
+    expect(ytdCall?.[1]?.aborted).toBe(true)
+  })
+
+  it('共享 in-flight 不绑定首个调用方 signal：带 signal 调用 abort 后无 signal 调用仍拿到 asset', async () => {
+    let resolveAsset: (value: { text: string | null; status: 'ok' }) => void = () => {}
+    const fetchTextWithStatus = vi.fn((url: string, signal?: AbortSignal) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        return new Promise<{ text: string | null; status: 'ok' }>((resolve, reject) => {
+          resolveAsset = resolve
+          signal?.addEventListener('abort', () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }, { once: true })
+        })
+      }
+      return Promise.resolve({ text: null, status: 'missing' as const })
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const controller = new AbortController()
+    const rangePromise = repo.getAssetRange('20261217', 90, controller.signal)
+    const assetPromise = repo.getAssetReport('20261217', { withCurrency: false })
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
+    const internalSignal = fetchTextWithStatus.mock.calls[0][1] as AbortSignal
+    expect(internalSignal).not.toBe(controller.signal)
+
+    controller.abort()
+    await expect(rangePromise).rejects.toMatchObject({ name: 'AbortError' })
+    // 仍有 loadDay 等待者：内部请求未被中止。
+    expect(internalSignal.aborted).toBe(false)
+
+    resolveAsset({ text: ASSET_MD, status: 'ok' })
+    await expect(assetPromise).resolves.toMatchObject({
+      date: '2026-12-17', totalAssets: 1200,
+    })
+  })
+
+  it('共享 pending 仅剩取消等待者时取消底层请求并同步移除映射，新调用方另起请求', async () => {
+    const pendingAssets: Array<(value: { text: string | null; status: 'ok' }) => void> = []
+    const signals: AbortSignal[] = []
+    const fetchTextWithStatus = vi.fn((url: string, signal?: AbortSignal) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        if (signal) signals.push(signal)
+        return new Promise<{ text: string | null; status: 'ok' }>((resolve, reject) => {
+          pendingAssets.push(resolve)
+          signal?.addEventListener('abort', () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }, { once: true })
+        })
+      }
+      return Promise.resolve({ text: null, status: 'missing' as const })
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const controller = new AbortController()
+    const oldRange = repo.getAssetRange('20261217', 90, controller.signal)
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
+    controller.abort()
+    await expect(oldRange).rejects.toMatchObject({ name: 'AbortError' })
+    expect(signals[0].aborted).toBe(true)
+
+    // 旧 pending 已同步移除：同一日期立即重新读取会创建新请求，不复用旧 AbortError。
+    const freshAsset = repo.getAssetReport('20261217', { withCurrency: false })
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(2)
+    expect(signals[1].aborted).toBe(false)
+    pendingAssets[1]({ text: ASSET_MD, status: 'ok' })
+    await expect(freshAsset).resolves.toMatchObject({ date: '2026-12-17', totalAssets: 1200 })
+  })
+
+  it('不同 signal 的并发调用共享请求，任一 abort 不影响另一方', async () => {
+    let resolveAsset: (value: { text: string | null; status: 'ok' }) => void = () => {}
+    const fetchTextWithStatus = vi.fn((url: string, signal?: AbortSignal) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        return new Promise<{ text: string | null; status: 'ok' }>((resolve, reject) => {
+          resolveAsset = resolve
+          signal?.addEventListener('abort', () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }, { once: true })
+        })
+      }
+      return Promise.resolve({ text: null, status: 'missing' as const })
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const first = new AbortController()
+    const second = new AbortController()
+    const rangeA = repo.getAssetRange('20261217', 90, first.signal)
+    const rangeB = repo.getAssetRange('20261217', 7, second.signal)
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(1)
+
+    first.abort()
+    await expect(rangeA).rejects.toMatchObject({ name: 'AbortError' })
+    resolveAsset({ text: ASSET_MD, status: 'ok' })
+    const rows = await rangeB
+    expect(rows).toHaveLength(1)
+    expect(rows[0].sourceDay).toBe('20261217')
   })
 
   it('D 卡核心资产读取不依赖 total-assets，币种文件故障不影响资产行', async () => {

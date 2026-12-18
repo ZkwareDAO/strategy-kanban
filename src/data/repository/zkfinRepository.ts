@@ -97,11 +97,18 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** legacy 相邻基期缺文件时，最多再向前回探的天数。 */
 const LEGACY_BASE_BACKFILL_DAYS = 7
 
+interface LegacyAssetPending {
+  controller: AbortController
+  promise: Promise<ZkfinDailyRow | null>
+  waiters: number
+  settled: boolean
+}
+
 export class ZkfinDataRepository {
   private readonly config: DatasourceConfig
   private readonly client: HttpClient
   private readonly legacy: boolean
-  private readonly legacyAssetPromises = new Map<string, Promise<ZkfinDailyRow | null>>()
+  private readonly legacyAssetPromises = new Map<string, LegacyAssetPending>()
   private readonly legacyAssetCache = new Map<string, ZkfinDailyRow>()
   private legacyEpoch = 0
 
@@ -190,37 +197,91 @@ export class ZkfinDataRepository {
     return parseDailySummaryRows(rows)
   }
 
-  private async readLegacyAssetReport(
+  /**
+   * 共享 in-flight 请求使用内部 AbortController，不绑定任何调用方 signal。
+   * 每个调用方只取消自己的等待；当最后一个等待者取消（waiters=0）时才中止底层请求
+   * 并同步移除 pending，避免旧 range 的 abort 误杀 loadDay/新日期调用方。
+   */
+  private waitLegacyAsset(
+    day: string,
+    entry: LegacyAssetPending,
+    signal?: AbortSignal,
+  ): Promise<ZkfinDailyRow | null> {
+    if (signal?.aborted) return Promise.reject(abortError())
+    entry.waiters += 1
+    return new Promise<ZkfinDailyRow | null>((resolve, reject) => {
+      let done = false
+      const release = () => {
+        if (done) return
+        done = true
+        if (signal) signal.removeEventListener('abort', onAbort)
+        entry.waiters -= 1
+        if (entry.waiters <= 0 && !entry.settled) {
+          // 无任何调用方等待：取消底层请求并同步移除映射，新调用会另起请求。
+          entry.settled = true
+          this.legacyAssetPromises.delete(day)
+          entry.controller.abort()
+        }
+      }
+      const onAbort = () => {
+        release()
+        reject(abortError())
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      entry.promise.then(
+        (asset) => {
+          release()
+          resolve(asset)
+        },
+        (reason) => {
+          release()
+          reject(reason)
+        },
+      )
+    })
+  }
+
+  private readLegacyAssetReport(
     day: string,
     signal?: AbortSignal,
   ): Promise<ZkfinDailyRow | null> {
-    if (signal?.aborted) throw abortError()
+    if (signal?.aborted) return Promise.reject(abortError())
     const cached = this.legacyAssetCache.get(day)
-    if (cached) return cached
-    const pending = this.legacyAssetPromises.get(day)
-    if (pending) return raceAbort(pending, signal)
-    const epoch = this.legacyEpoch
-    const request = (async () => {
-      const markdown = await this.text(
-        this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')),
-        signal,
-      )
-      const rows = parseLegacyAssetReport(parseMarkdownTable(markdown))
-      const latest = rows.sort((a, b) => b.date.localeCompare(a.date))[0]
-      const asset = latest ? { ...latest, sourceDay: day } : null
-      // 只缓存非空结果；404/空文本不缓存，文件同步出现后无需 clearCache 也能识别。
-      if (asset && epoch === this.legacyEpoch) this.legacyAssetCache.set(day, asset)
-      return asset
-    })()
-    this.legacyAssetPromises.set(day, request)
-    const cleanup = () => {
-      if (this.legacyAssetPromises.get(day) === request) {
-        this.legacyAssetPromises.delete(day)
+    if (cached) return Promise.resolve(cached)
+    let entry = this.legacyAssetPromises.get(day)
+    if (!entry) {
+      const controller = new AbortController()
+      const epoch = this.legacyEpoch
+      const promise = (async () => {
+        const markdown = await this.text(
+          this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')),
+          controller.signal,
+        )
+        const rows = parseLegacyAssetReport(parseMarkdownTable(markdown))
+        const latest = rows.sort((a, b) => b.date.localeCompare(a.date))[0]
+        const asset = latest ? { ...latest, sourceDay: day } : null
+        // 只缓存非空结果；404/空文本不缓存，文件同步出现后无需 clearCache 也能识别。
+        if (asset && epoch === this.legacyEpoch) this.legacyAssetCache.set(day, asset)
+        return asset
+      })()
+      const created: LegacyAssetPending = {
+        controller,
+        promise,
+        waiters: 0,
+        settled: false,
       }
+      entry = created
+      this.legacyAssetPromises.set(day, created)
+      const cleanup = () => {
+        created.settled = true
+        if (this.legacyAssetPromises.get(day) === created) {
+          this.legacyAssetPromises.delete(day)
+        }
+      }
+      // 保留 in-flight 去重：请求结束后（无论成败/缺失）立即移除，不保留负缓存。
+      void promise.then(cleanup, cleanup)
     }
-    // 保留 in-flight 去重：请求结束后（无论成败/缺失）立即移除，不保留负缓存。
-    void request.then(cleanup, cleanup)
-    return raceAbort(request, signal)
+    return this.waitLegacyAsset(day, entry, signal)
   }
 
   /**
