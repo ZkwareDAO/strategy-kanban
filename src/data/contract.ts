@@ -45,6 +45,14 @@ export type OverridablePathKey =
   | 'signalComparison'
   | 'discoveryRuns'
   | 'discoveryResultsDir'
+  | 'zkfinCatalog'
+  | 'zkfinDailySummary'
+  | 'zkfinDaySummary'
+  | 'zkfinDayAnalysis'
+  | 'zkfinDayReport'
+  | 'zkfinPortfolios'
+  | 'zkfinDebts'
+  | 'zkfinRiskWarnings'
 
 /** 默认相对路径：模板 + 策略目录内文件名 */
 export const DEFAULT_PATHS: Record<OverridablePathKey, string> = {
@@ -61,4 +69,12 @@ export const DEFAULT_PATHS: Record<OverridablePathKey, string> = {
   signalComparison: `{strategyDir}/${FILE_NAMES.signalComparison}`,
   discoveryRuns: 'discovery/runs.csv',
   discoveryResultsDir: 'discovery/{strategy}/backtest_results/{runStamp}',
+  zkfinCatalog: 'catalog.csv',
+  zkfinDailySummary: 'daily_summary.csv',
+  zkfinDaySummary: '{day}/summary.json',
+  zkfinDayAnalysis: '{day}/analysis.json',
+  zkfinDayReport: '{day}/report.md',
+  zkfinPortfolios: '{day}/portfolios.csv',
+  zkfinDebts: '{day}/debts.csv',
+  zkfinRiskWarnings: '{day}/risk_warnings.csv',
 }

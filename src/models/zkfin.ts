@@ -1,0 +1,151 @@
+export type ZkfinMetricKey = 'totalAssets' | 'netAssets' | 'totalDebts'
+export type ZkfinRangeKey = '1d' | '7d' | '30d' | '90d' | 'ytd'
+
+export interface ZkfinMetricChange {
+  amount: number | null
+  pct: number | null
+}
+
+export type ZkfinChanges = Partial<
+  Record<ZkfinRangeKey, Partial<Record<ZkfinMetricKey, ZkfinMetricChange>>>
+>
+
+export interface ZkfinDailyRow {
+  date: string
+  totalAssets: number | null
+  netAssets: number | null
+  totalDebts: number | null
+  totalAssetsChange: number | null
+  totalAssetsChangePct: number | null
+  netAssetsChange: number | null
+  netAssetsChangePct: number | null
+  totalDebtsChange: number | null
+  totalDebtsChangePct: number | null
+  btcValue: number | null
+  ethValue: number | null
+  filValue: number | null
+  usdtValue: number | null
+  fiatValue: number | null
+  otherValue: number | null
+  chaserChange: number | null
+  optionsChange: number | null
+  riskCount: number | null
+  analysisTriggered: boolean
+  updatedAt: string
+}
+
+export interface ZkfinCurrencyBreakdown {
+  currency: string
+  valueUsdt: number | null
+  ratio: number | null
+  change1dPct: number | null
+}
+
+export interface ZkfinPortfolioMover {
+  portfolio: string
+  valueUsdt: number | null
+  change1dUsdt: number | null
+  change1dPct: number | null
+}
+
+export interface ZkfinSummary {
+  date: string
+  capturedAt: string
+  totalAssets: number | null
+  netAssets: number | null
+  totalDebts: number | null
+  changes: ZkfinChanges
+  currencyBreakdown: ZkfinCurrencyBreakdown[]
+  portfolioMovers: ZkfinPortfolioMover[]
+  riskCount: number | null
+  riskWarningIds: string[]
+}
+
+export interface ZkfinComparison {
+  prev: number | null
+  curr: number | null
+  change: number | null
+  changePct: number | null
+}
+
+export interface ZkfinAnalysisRiskPoint {
+  type: string
+  text?: string
+  content?: string
+  asset?: string
+  action?: string
+  price?: number | null
+  priceDiff?: number | null
+  items?: Record<string, unknown>[]
+  [key: string]: unknown
+}
+
+export interface ZkfinAnalysis {
+  date: string
+  generatedAt: string
+  detailTriggered: boolean
+  detailThreshold: number | null
+  summary: {
+    netAssets: number | null
+    netAssetsChange: number | null
+    chaserChange: number | null
+    optionsChange: number | null
+    debtsChange: number | null
+    text: string
+  }
+  totals: Partial<Record<ZkfinMetricKey, ZkfinComparison>>
+  chaser: Record<string, unknown> | null
+  options: Record<string, unknown> | null
+  riskPoints: ZkfinAnalysisRiskPoint[]
+  markdown: string
+}
+
+export interface ZkfinRiskWarning {
+  date: string
+  id: string
+  category: string
+  level: string
+  content: string
+  sourcePart: string
+  rawMarkdown: string
+}
+
+export interface ZkfinPortfolio {
+  date: string
+  portfolio: string
+  parentPortfolio: string
+  currency: string
+  balance: number | null
+  valueOfUsdt: number | null
+  price: number | null
+  shares: number | null
+}
+
+export interface ZkfinDebt {
+  date: string
+  name: string
+  currency: string
+  amount: number | null
+  portfolio: string
+  chName: string
+  columnName: string
+  type: string
+}
+
+export interface ZkfinCatalogDay {
+  day: string
+  hasSummary: boolean
+  hasAnalysis: boolean
+  hasPortfolios: boolean
+  hasDebts: boolean
+  riskCount: number | null
+  updatedAt: string
+}
+
+export interface ZkfinDayBundle {
+  summary: ZkfinSummary | null
+  analysis: ZkfinAnalysis | null
+  risks: ZkfinRiskWarning[]
+  portfolios: ZkfinPortfolio[]
+  debts: ZkfinDebt[]
+}

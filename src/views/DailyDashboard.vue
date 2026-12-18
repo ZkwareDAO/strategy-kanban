@@ -1,3 +1,254 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import DateStepper from '@/components/common/DateStepper.vue'
+import StrategyCard from '@/components/dashboard/StrategyCard.vue'
+import ReplayCard from '@/components/dashboard/ReplayCard.vue'
+import DiscoveryCard from '@/components/dashboard/DiscoveryCard.vue'
+import ZkfinCard from '@/components/dashboard/ZkfinCard.vue'
+import {
+  getLatestHomeDay,
+  loadHomeCard,
+  loadHomeDashboard,
+  type HomeDashboardCards,
+} from '@/services/dailyDashboard'
+import { dataRepository } from '@/data'
+import { zkfinRepository } from '@/data/repository/zkfinRepository'
+import { useAppStore } from '@/stores/app'
+import { refreshBus } from '@/services/refreshBus'
+
+const route = useRoute()
+const router = useRouter()
+const appStore = useAppStore()
+
+function loadingCards(): HomeDashboardCards {
+  return {
+    strategy: { status: 'loading', hasData: false, data: null },
+    replay: { status: 'loading', hasData: false, data: null },
+    discovery: { status: 'loading', hasData: false, data: null },
+    zkfin: { status: 'loading', hasData: false, data: null },
+  }
+}
+
+const selectedDate = ref('')
+const latestAvailable = ref('')
+const cards = ref<HomeDashboardCards>(loadingCards())
+let requestSequence = 0
+
+const allEmpty = computed(() => {
+  const list = Object.values(cards.value)
+  return list.every((card) => card.status === 'ready' && !card.hasData)
+})
+
+const showLatestHint = computed(() =>
+  allEmpty.value && !!latestAvailable.value && latestAvailable.value !== selectedDate.value,
+)
+
+function validDate(value: unknown): string {
+  return typeof value === 'string' && /^\d{8}$/.test(value) ? value : ''
+}
+
+function todayCompact(): string {
+  return new Date().toISOString().slice(0, 10).replace(/-/g, '')
+}
+
+async function loadAll(showSkeleton: boolean, clearCache = false) {
+  if (!selectedDate.value) return
+  if (clearCache) {
+    dataRepository.clearCache()
+    zkfinRepository.clearCache()
+  }
+  if (showSkeleton) cards.value = loadingCards()
+  const sequence = ++requestSequence
+  const day = selectedDate.value
+  const next = await loadHomeDashboard(day)
+  // 快速切日期时，旧请求不能覆盖新日期结果。
+  if (sequence === requestSequence && day === selectedDate.value) cards.value = next
+}
+
+function changeDate(date: string) {
+  if (!validDate(date) || date === selectedDate.value) return
+  selectedDate.value = date
+  appStore.setDate(date)
+  void router.replace({ query: { ...route.query, date } })
+  void loadAll(true)
+}
+
+function retry(kind: keyof HomeDashboardCards) {
+  cards.value[kind] = { status: 'loading', hasData: false, data: null }
+  const day = selectedDate.value
+  void loadHomeCard(kind, day).then((next) => {
+    if (day === selectedDate.value) cards.value[kind] = next
+  })
+}
+
+function goLatest() {
+  if (latestAvailable.value) changeDate(latestAvailable.value)
+}
+
+watch(() => route.query.date, (value) => {
+  const date = validDate(value)
+  if (date && date !== selectedDate.value) changeDate(date)
+})
+
+watch(
+  () => [refreshBus.manualVersion, refreshBus.homeVersion],
+  ([manual, auto], previous) => {
+    if (!previous) return
+    const changed = manual !== previous[0]
+      ? refreshBus.manualVersion
+      : refreshBus.homeVersion
+    if (changed) void loadAll(false, manual !== previous[0])
+  },
+)
+
+onMounted(async () => {
+  latestAvailable.value = await getLatestHomeDay()
+  const date = validDate(route.query.date) || latestAvailable.value || todayCompact()
+  selectedDate.value = date
+  appStore.setDate(date)
+  if (route.query.date !== date) {
+    void router.replace({ query: { ...route.query, date } })
+  }
+  await loadAll(true)
+})
+</script>
+
 <template>
-  <div class="page-placeholder">首页每日总览</div>
+  <div class="dashboard-page">
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">DAILY OVERVIEW</p>
+        <h1>每日总览</h1>
+        <p class="subtitle">策略、回放、发现与 zkfin，一屏查看当天关键变化</p>
+      </div>
+      <div class="date-tools">
+        <button class="latest-btn" type="button" :disabled="!latestAvailable" @click="goLatest">
+          最新数据
+        </button>
+        <DateStepper :model-value="selectedDate" @update:model-value="changeDate" />
+      </div>
+    </section>
+
+    <div v-if="showLatestHint" class="latest-hint">
+      该日暂无数据。
+      <button type="button" @click="goLatest">
+        最近有数据的日期：{{ latestAvailable.slice(0, 4) }}-{{ latestAvailable.slice(4, 6) }}-{{ latestAvailable.slice(6, 8) }}
+      </button>
+    </div>
+
+    <section class="card-grid" aria-label="当日数据卡片">
+      <StrategyCard :card="cards.strategy" :day="selectedDate" @retry="retry('strategy')" />
+      <ReplayCard :card="cards.replay" :day="selectedDate" @retry="retry('replay')" />
+      <DiscoveryCard :card="cards.discovery" :day="selectedDate" @retry="retry('discovery')" />
+      <ZkfinCard :card="cards.zkfin" :day="selectedDate" @retry="retry('zkfin')" />
+    </section>
+
+    <section v-if="allEmpty" class="whole-empty">
+      <h2>该日暂无数据</h2>
+      <p>可切换日期，或前往策略看板查看历史区间统计。</p>
+      <router-link to="/strategy?tab=performance">查看区间统计</router-link>
+    </section>
+  </div>
 </template>
+
+<style scoped lang="scss">
+.dashboard-page {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+}
+
+.page-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 22px;
+}
+
+.eyebrow {
+  color: #3b82f6;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  margin-bottom: 5px;
+}
+
+h1 {
+  font-size: 28px;
+  letter-spacing: -0.4px;
+}
+
+.subtitle {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.date-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.latest-btn {
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid #dbe3ef;
+  border-radius: 7px;
+  background: white;
+  color: #475569;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: #2563eb;
+    border-color: #93c5fd;
+  }
+
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+
+.latest-hint {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #475569;
+  font-size: 13px;
+
+  button {
+    border: 0;
+    background: transparent;
+    color: #2563eb;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.whole-empty {
+  margin-top: 24px;
+  padding: 34px;
+  text-align: center;
+  background: white;
+  border: 1px dashed #cbd5e1;
+  border-radius: 14px;
+  color: #64748b;
+
+  h2 { font-size: 18px; margin-bottom: 8px; }
+  p { margin-bottom: 12px; }
+}
+
+@media (max-width: 1050px) {
+  .card-grid { grid-template-columns: 1fr; }
+  .page-heading { align-items: flex-start; flex-direction: column; }
+}
+</style>

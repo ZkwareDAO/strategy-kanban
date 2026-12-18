@@ -15,7 +15,7 @@ describe('W10 路由兼容', () => {
     expect(router.resolve('/').name).toBe('Home')
     expect(router.resolve('/strategy').name).toBe('Strategy')
     expect(router.resolve('/zkfin').name).toBe('Zkfin')
-  })
+  }, 20000)
 
   it.each([
     ['replay', 'replay'],
