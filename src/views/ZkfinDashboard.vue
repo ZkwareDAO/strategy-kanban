@@ -10,16 +10,22 @@ import { useAppStore } from '@/stores/app'
 import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
 import { useAutoRefresh } from '@/services/autoRefresh'
 import { compactToIso, isoToCompact } from '@/services/zkfinDashboard'
+import { compactDaysAgo, preferredCompactDate } from '@/utils/compactDate'
 import type { ZkfinDailyRow, ZkfinDayBundle, ZkfinPortfolio } from '@/models/zkfin'
 
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const enabled = datasourceConfig.features.zkfin
+const legacy = datasourceConfig.data.zkfinSource === 'legacy-markdown'
 
 const selectedDate = ref('')
 const latestAvailable = ref('')
 const rows = ref<ZkfinDailyRow[]>([])
+const series = ref<ZkfinDailyRow[]>([])
+const ytdBase = ref<ZkfinDailyRow | null>(null)
+const selectedRange = ref<7 | 30 | 90>(30)
+let seriesSequence = 0
 const loading = ref(false)
 const loaded = ref(false)
 const baseError = ref('')
@@ -37,11 +43,33 @@ let requestSequence = 0
 let baseRequestSequence = 0
 
 const currentIso = computed(() => selectedDate.value ? compactToIso(selectedDate.value) : '')
-const currentRow = computed(() => rows.value.find((row) => row.date === currentIso.value) ?? null)
+const currentRow = computed(() => {
+  if (legacy) {
+    const asset = bundle.value.asset ?? null
+    if (!asset) return null
+    const point = series.value.find((row) => row.date === asset.date)
+    if (!point) return asset
+    // 保留 getAssetReport 补出的币种结构，只从区间点补日变动。
+    return {
+      ...asset,
+      totalAssetsChange: point.totalAssetsChange,
+      totalAssetsChangePct: point.totalAssetsChangePct,
+      netAssetsChange: point.netAssetsChange,
+      netAssetsChangePct: point.netAssetsChangePct,
+      totalDebtsChange: point.totalDebtsChange,
+      totalDebtsChangePct: point.totalDebtsChangePct,
+    }
+  }
+  return rows.value.find((row) => row.date === currentIso.value) ?? null
+})
+const currentDataDate = computed(() => currentRow.value?.date ?? currentIso.value)
+const overviewRows = computed(() => legacy
+  ? [...(ytdBase.value ? [ytdBase.value] : []), ...series.value]
+  : rows.value)
 const bundleErrors = computed(() => Object.entries(bundle.value.errors ?? {}))
 const isEmpty = computed(() => loaded.value && !loading.value &&
   !baseError.value && !dayError.value && bundleErrors.value.length === 0 &&
-  !currentRow.value && !bundle.value.summary && !bundle.value.analysis &&
+  !currentRow.value && !bundle.value.asset && !bundle.value.summary && !bundle.value.analysis &&
   bundle.value.risks.length === 0 && bundle.value.portfolios.length === 0 && bundle.value.debts.length === 0)
 
 function normalizeDate(value: unknown): string {
@@ -56,6 +84,12 @@ function latestFromRows(): string {
 }
 
 async function loadBaseData() {
+  if (legacy) {
+    rows.value = []
+    latestAvailable.value = ''
+    baseError.value = ''
+    return
+  }
   const sequence = ++baseRequestSequence
   const [catalogResult, dailyResult] = await Promise.allSettled([
     zkfinRepository.getCatalog(),
@@ -84,19 +118,18 @@ async function loadDay(showLoading = true) {
   if (showLoading) loading.value = true
   dayError.value = ''
   try {
-    const [dayBundle, previousRows] = await Promise.all([
-      zkfinRepository.getDayBundle(day),
-      Promise.resolve(rows.value.filter((row) => row.date < iso).at(-1) ?? null),
-    ])
+    const dayBundle = await zkfinRepository.getDayBundle(day)
+    const previousRows = rows.value.filter((row) => row.date < iso).at(-1) ?? null
     let beforePortfolios: ZkfinPortfolio[] = []
-    if (previousRows) {
+    if (!legacy && previousRows) {
       beforePortfolios = await zkfinRepository.getPortfolios(isoToCompact(previousRows.date))
         .catch(() => [])
     }
     if (sequence !== requestSequence || day !== selectedDate.value) return
     bundle.value = dayBundle
-    previousPortfolios.value = beforePortfolios
+    if (!legacy) previousPortfolios.value = beforePortfolios
     loaded.value = true
+    if (legacy) void syncPreviousPortfolios(day)
     await scrollToHash()
   } catch (reason) {
     if (sequence === requestSequence) {
@@ -110,11 +143,61 @@ async function loadDay(showLoading = true) {
   }
 }
 
+/** legacy：用区间内上一可用日读取上一期组合持仓，供「较上一可用日」比较。 */
+async function syncPreviousPortfolios(day: string) {
+  if (!legacy) return
+  const assetDate = bundle.value.asset?.date ?? null
+  if (!assetDate || day !== selectedDate.value) {
+    previousPortfolios.value = []
+    return
+  }
+  const previousPoint = series.value.filter((row) => row.date < assetDate).at(-1)
+  if (!previousPoint) {
+    previousPortfolios.value = []
+    return
+  }
+  const before = await zkfinRepository
+    .getPortfolios(isoToCompact(previousPoint.date))
+    .catch(() => [])
+  if (day === selectedDate.value && (bundle.value.asset?.date ?? null) === assetDate) {
+    previousPortfolios.value = before
+  }
+}
+
+async function loadSeries() {
+  if (!legacy || !selectedDate.value) return
+  const sequence = ++seriesSequence
+  const day = selectedDate.value
+  try {
+    const [next, base] = await Promise.all([
+      zkfinRepository.getAssetRange(day, selectedRange.value),
+      zkfinRepository.getYtdBase(day).catch(() => null),
+    ])
+    if (sequence !== seriesSequence || day !== selectedDate.value) return
+    series.value = next
+    ytdBase.value = base
+    void syncPreviousPortfolios(day)
+  } catch {
+    if (sequence === seriesSequence) {
+      series.value = []
+      ytdBase.value = null
+    }
+  }
+}
+
+function changeRange(range: 7 | 30 | 90) {
+  selectedRange.value = range
+  void loadSeries()
+}
+
 async function refreshCurrent(clearCache = false) {
   if (!enabled) return
   if (clearCache) zkfinRepository.clearCache()
   await loadBaseData()
-  if (selectedDate.value) await loadDay(false)
+  if (selectedDate.value) {
+    await loadDay(false)
+    await loadSeries()
+  }
 }
 
 function changeDate(date: string) {
@@ -123,7 +206,11 @@ function changeDate(date: string) {
   selectedDate.value = normalized
   appStore.setDate(normalized)
   void router.replace({ query: { ...route.query, date: normalized }, hash: route.hash })
+  series.value = []
+  ytdBase.value = null
+  previousPortfolios.value = []
   void loadDay()
+  void loadSeries()
 }
 
 async function switchTab(tab: 'overview' | 'analysis') {
@@ -166,7 +253,18 @@ watch(() => refreshBus.zkfinVersion, (value, previous) => {
 
 useAutoRefresh(
   'zkfin',
-  (signal) => zkfinRepository.getCatalogProbe(datasourceConfig.refresh.probeCacheBust, signal),
+  (signal) => {
+    if (legacy) {
+      // 未选定日期时不发请求，也不回退请求 catalog.csv。
+      if (!selectedDate.value) return Promise.resolve({ text: null, status: 'error' as const })
+      return zkfinRepository.getSelectedDayProbe(
+        selectedDate.value,
+        datasourceConfig.refresh.probeCacheBust,
+        signal,
+      )
+    }
+    return zkfinRepository.getCatalogProbe(datasourceConfig.refresh.probeCacheBust, signal)
+  },
   async () => {
     zkfinRepository.clearCache()
     notifyDomainChange('zkfin')
@@ -183,14 +281,19 @@ onMounted(async () => {
     activeTab.value = 'analysis'
   }
   await loadBaseData()
-  const requested = normalizeDate(route.query.date) || normalizeDate(appStore.date)
-  selectedDate.value = requested || latestAvailable.value
+  const requested = preferredCompactDate(
+    normalizeDate(route.query.date),
+    normalizeDate(appStore.date),
+    legacy ? '' : latestAvailable.value,
+    legacy ? compactDaysAgo(0) : '',
+  )
+  selectedDate.value = requested
   if (selectedDate.value) {
     appStore.setDate(selectedDate.value)
     if (route.query.date !== selectedDate.value) {
       void router.replace({ query: { ...route.query, date: selectedDate.value }, hash: route.hash })
     }
-    await loadDay()
+    await Promise.all([loadDay(), loadSeries()])
   } else {
     loaded.value = true
   }
@@ -206,7 +309,13 @@ onMounted(async () => {
         <p class="subtitle">资产、风险与组合结构；金额单位 U，比率按小数契约展示</p>
       </div>
       <div v-if="enabled" class="date-tools">
-        <button class="latest-btn" type="button" :disabled="!latestAvailable" @click="changeDate(latestAvailable)">
+        <button
+          v-if="!legacy"
+          class="latest-btn"
+          type="button"
+          :disabled="!latestAvailable"
+          @click="changeDate(latestAvailable)"
+        >
           最新数据
         </button>
         <DateStepper :model-value="selectedDate" @update:model-value="changeDate" />
@@ -237,7 +346,10 @@ onMounted(async () => {
 
       <div v-if="isEmpty" class="whole-empty">
         <h2>该日暂无 zkfin 数据</h2>
-        <p v-if="latestAvailable && latestAvailable !== selectedDate">
+        <p v-if="legacy">
+          该日未读取到资产、风险、组合或负债文件；可用日期选择或步进切换日期（真实源不做最新日索引）。
+        </p>
+        <p v-else-if="latestAvailable && latestAvailable !== selectedDate">
           最近有数据日期：{{ compactToIso(latestAvailable) }}
           <button type="button" @click="changeDate(latestAvailable)">切到最新</button>
         </p>
@@ -246,11 +358,16 @@ onMounted(async () => {
       <template v-else>
         <div v-show="activeTab === 'overview'" role="tabpanel">
           <AssetOverview
-            :rows="rows"
+            :rows="overviewRows"
             :current="currentRow"
             :summary="bundle.summary"
-            :current-date="currentIso"
+            :current-date="currentDataDate"
             :summary-error="bundle.errors?.summary"
+            :asset-error="bundle.errors?.asset"
+            :range="legacy ? selectedRange : undefined"
+            :legacy="legacy"
+            @update:range="changeRange"
+            @retry="loadDay(false)"
           />
         </div>
         <div v-show="activeTab === 'analysis'" role="tabpanel">
@@ -269,7 +386,7 @@ onMounted(async () => {
 
     <section v-else-if="loaded" class="whole-empty">
       <h2>暂无 zkfin 数据</h2>
-      <p>请确认 zkfin-data/catalog.csv 与 daily_summary.csv 是否已同步。</p>
+      <p>{{ legacy ? '请确认所选日期的 zkfin 文件是否存在。' : '请确认 zkfin-data/catalog.csv 与 daily_summary.csv 是否已同步。' }}</p>
     </section>
   </div>
 </template>

@@ -142,9 +142,11 @@ export interface ZkfinCatalogDay {
   updatedAt: string
 }
 
-export type ZkfinBundleBlock = 'summary' | 'analysis' | 'risks' | 'portfolios' | 'debts'
+export type ZkfinBundleBlock = 'asset' | 'summary' | 'analysis' | 'risks' | 'portfolios' | 'debts'
 
 export interface ZkfinDayBundle {
+  /** legacy 当日 asset-report；normalized 仍从 daily_summary 取 */
+  asset?: ZkfinDailyRow | null
   summary: ZkfinSummary | null
   analysis: ZkfinAnalysis | null
   risks: ZkfinRiskWarning[]

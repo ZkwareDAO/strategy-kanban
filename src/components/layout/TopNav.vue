@@ -38,10 +38,13 @@ const refreshDomain = computed<RefreshDomain>(() => {
 
 const autoRefreshText = computed(() => {
   const status = refreshBus.autoStatus[refreshDomain.value]
-  if (status === 'unavailable') return '自动刷新不可用'
+  if (status === 'unavailable') return '自动刷新不可用（需日期索引）'
   if (status === 'paused') return '后台已暂停'
   if (status === 'off') return '自动刷新已关'
   const seconds = Math.round(datasourceConfig.refresh.intervalMs / 1000)
+  if (datasourceConfig.data.zkfinSource === 'legacy-markdown' && refreshDomain.value !== 'strategy') {
+    return `${seconds} 秒所选日期比对（无日期索引）`
+  }
   return `${seconds} 秒自动探测（待拍板）`
 })
 

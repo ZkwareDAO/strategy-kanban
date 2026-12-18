@@ -1,0 +1,230 @@
+import { describe, expect, it, vi } from 'vitest'
+import { normalizeConfig } from '@/data/config'
+import type { HttpClient } from '@/data/http'
+import { ZkfinDataRepository } from './zkfinRepository'
+
+const ASSET_MD = '| Date | total | net_assets | total_debts |\n| --- | --- | --- | --- |\n| 2026-12-17 | 1,200 | 800 | 400 |\n'
+const TOTAL_MD = '| Date | total | fil | btc | eth | usdt | fiat | doge |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| 2026-12-17 | 1,200 | 100 | 300 | 200 | 150 | 50 | 10 |\n'
+const PRODUCT_MD = [
+  '| Date | portfolio | holder | balance | currency | position | value_of_usdt | Price | type |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| 2026-12-17 | DEMO_P | h | 10 | USDT | 1 | 1,000 | 1 | spot |',
+].join('\n')
+const RISK_MD = '| 风险编号 | 风险内容 |\n| --- | --- |\n| 资产风险提示1 | 合成一 |\n| 重复风险 | 相同原文 |\n'
+const DEBT_CSV = 'Date,name,currency,amount,portfolio,ch_name,column_name,type\n2026-12-17,DEMO_LOAN,USDT,-100,DEMO_P,合成名,合成列,loan\n'
+
+function client(overrides: Partial<HttpClient> = {}): HttpClient {
+  return {
+    fetchText: vi.fn(async () => null),
+    fetchTextWithStatus: vi.fn(async () => ({ text: null, status: 'missing' as const })),
+    fetchJson: vi.fn(async () => null),
+    fetchJsonWithStatus: vi.fn(async () => ({ value: null, status: 'missing' as const })),
+    fetchCsv: vi.fn(async () => []),
+    fetchCsvWithStatus: vi.fn(async () => ({ rows: [], status: 'missing' as const })),
+    clearCache: vi.fn(),
+    ...overrides,
+  }
+}
+
+function legacyRepository(c: HttpClient) {
+  return new ZkfinDataRepository(
+    normalizeConfig({ data: { zkfinSource: 'legacy-markdown', zkfinBaseUrl: '/zk' } }),
+    c,
+  )
+}
+
+describe('ZkfinDataRepository legacy-markdown 源', () => {
+  it('按日目录读取 asset-report + total-assets，不读 catalog 或 daily_summary', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      if (url.endsWith('daily-total-assets.md')) return { text: TOTAL_MD, status: 'ok' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const c = client({ fetchTextWithStatus })
+    const repo = legacyRepository(c)
+    const asset = await repo.getAssetReport('20261217')
+    expect(asset).toMatchObject({
+      date: '2026-12-17', totalAssets: 1200, netAssets: 800, totalDebts: 400,
+      btcValue: 300, otherValue: 10,
+    })
+    expect(fetchTextWithStatus.mock.calls.map(([url]) => url)).toEqual([
+      '/zk/portfolios/202612/20261217/daily-asset-report.md',
+      '/zk/portfolios/202612/20261217/daily-total-assets.md',
+    ])
+    expect(await repo.getCatalog()).toEqual([])
+    expect(await repo.getDailySummaries()).toEqual([])
+    expect(c.fetchCsvWithStatus).not.toHaveBeenCalled()
+  })
+
+  it('getDayBundle 合并 legacy asset 与各块，不请求 summary/analysis/catalog', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      if (url.endsWith('daily-total-assets.md')) return { text: TOTAL_MD, status: 'ok' as const }
+      if (url.endsWith('daily-product-positions.md')) return { text: PRODUCT_MD, status: 'ok' as const }
+      if (url.endsWith('risk_warnings_2026_12_17.md')) return { text: RISK_MD, status: 'ok' as const }
+      if (url.endsWith('risk_warnings_part2_2026_12_17.md')) return { text: null, status: 'missing' as const }
+      if (url.endsWith('digital_project_utc_2026_12_17.csv')) return { text: DEBT_CSV, status: 'ok' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const c = client({ fetchTextWithStatus })
+    const repo = legacyRepository(c)
+    const bundle = await repo.getDayBundle('20261217')
+
+    expect(bundle.asset).toMatchObject({
+      date: '2026-12-17', totalAssets: 1200, netAssets: 800, totalDebts: 400, btcValue: 300,
+    })
+    expect(bundle.summary).toBeNull()
+    expect(bundle.analysis).toBeNull()
+    expect(bundle.portfolios).toHaveLength(1)
+    expect(bundle.debts).toHaveLength(1)
+    expect(bundle.risks).toHaveLength(2)
+    expect(bundle.errors ?? {}).toEqual({})
+    expect(c.fetchCsvWithStatus).not.toHaveBeenCalled()
+    expect(c.fetchJsonWithStatus).not.toHaveBeenCalled()
+    const urls = fetchTextWithStatus.mock.calls.map(([url]) => url)
+    expect(urls.every((url) => !url.includes('catalog') && !url.includes('summary') && !url.includes('analysis'))).toBe(true)
+  })
+
+  it('legacy 单块网络错误记入 errors，不冒充缺失也不吞掉其他块', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('daily-asset-report.md')) return { text: ASSET_MD, status: 'ok' as const }
+      if (url.endsWith('risk_warnings_2026_12_17.md')) return { text: null, status: 'error' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const bundle = await repo.getDayBundle('20261217')
+    expect(bundle.asset).toMatchObject({ totalAssets: 1200 })
+    expect(bundle.errors?.risks).toContain('zkfin 数据读取失败')
+    expect(bundle.risks).toEqual([])
+  })
+
+  it('负债优先读月度目录，404 回退早期根目录', async () => {
+    const requested: string[] = []
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      requested.push(url)
+      if (url === '/zk/debts/digital_project_utc_2026_04_30.csv') {
+        return { text: DEBT_CSV, status: 'ok' as const }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const debts = await repo.getDebts('20260430')
+    expect(debts[0]).toMatchObject({ name: 'DEMO_LOAN', amount: -100 })
+    expect(requested).toContain('/zk/debts/digital_project_utc_2026_04_30.csv')
+  })
+
+  it('组合 Markdown 无 parent 时返回空串，Price 可映射', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => (
+      url.endsWith('daily-product-positions.md')
+        ? { text: PRODUCT_MD, status: 'ok' as const }
+        : { text: null, status: 'missing' as const }
+    ))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const [portfolio] = await repo.getPortfolios('20261217')
+    expect(portfolio).toMatchObject({
+      portfolio: 'DEMO_P', parentPortfolio: '', valueOfUsdt: 1000, price: 1,
+    })
+  })
+
+  it('两份风险 Markdown 解析后按编号+内容去重', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('risk_warnings_2026_12_17.md')) return { text: RISK_MD, status: 'ok' as const }
+      if (url.endsWith('risk_warnings_part2_2026_12_17.md')) return { text: RISK_MD, status: 'ok' as const }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const risks = await repo.getRiskWarnings('20261217')
+    expect(risks).toHaveLength(2)
+    expect(risks[0]).toMatchObject({ id: '资产风险提示1', category: 'asset', level: '' })
+  })
+
+  it('区间趋势只请求明确日期窗口，缺失日不补 0，基期变动为 null', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        return { text: ASSET_MD.replace('1,200', '1,300'), status: 'ok' as const }
+      }
+      if (url.endsWith('20261216/daily-asset-report.md')) {
+        return { text: ASSET_MD.replace('2026-12-17', '2026-12-16'), status: 'ok' as const }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const rows = await repo.getAssetRange('20261217', 7)
+    expect(rows.map((row) => row.date)).toEqual(['2026-12-16', '2026-12-17'])
+    expect(rows[0].netAssetsChange).toBeNull()
+    expect(rows[1].netAssetsChange).toBe(0)
+    const requested = fetchTextWithStatus.mock.calls.map(([url]) => url)
+    expect(requested.every((url) => !url.includes('catalog'))).toBe(true)
+    // 7 日区间 + 1 个基期日，共 8 个明确日期文件。
+    expect(requested).toHaveLength(8)
+    expect(requested).toContain('/zk/portfolios/202612/20261210/daily-asset-report.md')
+    expect(requested).toContain('/zk/portfolios/202612/20261217/daily-asset-report.md')
+  })
+
+  it('目录日与表内数据日期不同时，同一业务日期保留较晚目录快照', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('20261217/daily-asset-report.md')) {
+        return { text: ASSET_MD, status: 'ok' as const }
+      }
+      if (url.endsWith('20261218/daily-asset-report.md')) {
+        return { text: ASSET_MD.replace('1,200', '1,250'), status: 'ok' as const }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const rows = await repo.getAssetRange('20261218', 7)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].totalAssets).toBe(1250)
+    expect(rows[0].netAssetsChange).toBeNull()
+  })
+
+  it('YTD 基期回探上年末最近可用日，缺失跳过且不补 0', async () => {
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url.endsWith('20251230/daily-asset-report.md')) {
+        return {
+          text: ASSET_MD.replace('2026-12-17', '2025-12-30'),
+          status: 'ok' as const,
+        }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const base = await repo.getYtdBase('20261217')
+    expect(base?.date).toBe('2025-12-30')
+    expect(fetchTextWithStatus.mock.calls.map(([url]) => url)).toEqual([
+      '/zk/portfolios/202512/20251231/daily-asset-report.md',
+      '/zk/portfolios/202512/20251230/daily-asset-report.md',
+    ])
+  })
+
+  it('YTD 基期窗口内全缺失时返回 null 且请求数有上限', async () => {
+    const fetchTextWithStatus = vi.fn(async () => ({ text: null, status: 'missing' as const }))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    await expect(repo.getYtdBase('20261217')).resolves.toBeNull()
+    expect(fetchTextWithStatus).toHaveBeenCalledTimes(31)
+  })
+
+  it('所选日期探针只请求当日读取涉及的稳定文件，网络错误返回 error 而非空', async () => {
+    const fetchTextWithStatus = vi.fn(async () => ({ text: null, status: 'error' as const }))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const probe = await repo.getSelectedDayProbe('20261217', false)
+    expect(probe.status).toBe('error')
+    expect(fetchTextWithStatus.mock.calls.map(([url]) => url)).toEqual([
+      '/zk/portfolios/202612/20261217/daily-asset-report.md',
+      '/zk/portfolios/202612/20261217/daily-total-assets.md',
+      '/zk/portfolios/202612/20261217/daily-product-positions.md',
+      '/zk/daily_report/risk_warnings_2026_12_17.md',
+      '/zk/daily_report/risk_warnings_part2_2026_12_17.md',
+      '/zk/debts/202612/digital_project_utc_2026_12_17.csv',
+      '/zk/debts/digital_project_utc_2026_12_17.csv',
+    ])
+  })
+
+  it('所选日期不存在时探针返回非空指纹，持续轮询等待文件出现', async () => {
+    const fetchTextWithStatus = vi.fn(async () => ({ text: null, status: 'missing' as const }))
+    const repo = legacyRepository(client({ fetchTextWithStatus }))
+    const probe = await repo.getSelectedDayProbe('20261217', false)
+    expect(probe.status).toBe('ok')
+    expect(probe.text).toContain('missing:')
+  })
+})

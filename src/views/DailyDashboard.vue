@@ -106,18 +106,24 @@ watch(() => refreshBus.homeVersion, (value, previous) => {
 })
 
 useAutoRefresh('home', (signal) =>
-  probeHomeCatalogs(datasourceConfig.refresh.probeCacheBust, signal), async () => {
+  probeHomeCatalogs(datasourceConfig.refresh.probeCacheBust, signal, selectedDate.value), async () => {
   dataRepository.clearCache()
   if (datasourceConfig.features.zkfin) zkfinRepository.clearCache()
   notifyDomainChange('home')
 })
 
 onMounted(async () => {
-  latestAvailable.value = await getLatestHomeDay()
+  if (datasourceConfig.data.zkfinSource !== 'legacy-markdown') {
+    latestAvailable.value = await getLatestHomeDay()
+  }
+  // legacy zkfin 不提供最新日索引，不从策略目录猜测 zkfin 日期。
+  const zkfinLatest = datasourceConfig.data.zkfinSource === 'legacy-markdown'
+    ? ''
+    : latestAvailable.value
   const date = preferredCompactDate(
     route.query.date,
     appStore.date,
-    latestAvailable.value,
+    zkfinLatest,
     todayCompact(),
   )
   selectedDate.value = date
@@ -138,7 +144,13 @@ onMounted(async () => {
         <p class="subtitle">策略、回放、发现与 zkfin，一屏查看当天关键变化</p>
       </div>
       <div class="date-tools">
-        <button class="latest-btn" type="button" :disabled="!latestAvailable" @click="goLatest">
+        <button
+          v-if="datasourceConfig.data.zkfinSource !== 'legacy-markdown'"
+          class="latest-btn"
+          type="button"
+          :disabled="!latestAvailable"
+          @click="goLatest"
+        >
           最新数据
         </button>
         <DateStepper :model-value="selectedDate" @update:model-value="changeDate" />

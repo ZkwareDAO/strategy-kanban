@@ -3,6 +3,7 @@ import type { OrderPosition } from '@/models/performance'
 import type {
   ZkfinAnalysis,
   ZkfinDailyRow,
+  ZkfinPortfolio,
   ZkfinRiskWarning,
   ZkfinSummary,
 } from '@/models/zkfin'
@@ -15,6 +16,7 @@ import { mapWithConcurrency } from '@/utils/concurrency'
 import { groupBacktestRuns, type BacktestRunGroupRow } from './backtestRuns'
 import { splitRealizedAndOpen } from '@/utils/positionSplit'
 import { compactToIso } from './catalog'
+import { aggregatePortfolios, isoToCompact } from './zkfinDashboard'
 
 export interface DashboardDependencies {
   getManifest(day: string): Promise<ManifestEntryV2[]>
@@ -22,6 +24,12 @@ export interface DashboardDependencies {
   getDayRuns(day: string, options: { source?: string; latestOnly?: boolean }): Promise<BacktestRunRow[]>
   getDiscoveryRuns(options: { source?: string; latestOnly?: boolean }): Promise<BacktestRunRow[]>
   getZkfinDaily(): Promise<ZkfinDailyRow[]>
+  /** legacy 当日 asset-report；未注入时回退 daily_summary */
+  getZkfinAsset?(day: string): Promise<ZkfinDailyRow | null>
+  /** legacy 按所选日期向前读取必要趋势区间 */
+  getZkfinRange?(day: string, days: 7 | 30 | 90): Promise<ZkfinDailyRow[]>
+  /** legacy 组合持仓；用于由两期数据计算组合异动 */
+  getZkfinPortfolios?(day: string): Promise<ZkfinPortfolio[]>
   getZkfinSummary(day: string): Promise<ZkfinSummary | null>
   getZkfinAnalysis(day: string): Promise<ZkfinAnalysis | null>
   getZkfinRisks(day: string): Promise<ZkfinRiskWarning[]>
@@ -40,6 +48,9 @@ export const defaultDashboardDependencies: DashboardDependencies = {
   getDayRuns: (day, options) => dataRepository.getDayRunsStrict(day, options),
   getDiscoveryRuns: (options) => dataRepository.getDiscoveryRunsStrict(options),
   getZkfinDaily: () => zkfinRepository.getDailySummaries(),
+  getZkfinAsset: (day) => zkfinRepository.getAssetReport(day),
+  getZkfinRange: (day, days) => zkfinRepository.getAssetRange(day, days),
+  getZkfinPortfolios: (day) => zkfinRepository.getPortfolios(day),
   getZkfinSummary: (day) => zkfinRepository.getSummary(day),
   getZkfinAnalysis: (day) => zkfinRepository.getAnalysis(day),
   getZkfinRisks: (day) => zkfinRepository.getRiskWarnings(day),
@@ -228,29 +239,96 @@ export async function loadZkfinCard(
   deps = defaultDashboardDependencies,
 ): Promise<DashboardCard<ZkfinCardData>> {
   if (!datasourceConfig.features.zkfin) return ready<ZkfinCardData>(null, false)
-  const all = await deps.getZkfinDaily()
   const isoDay = /^\d{8}$/.test(day) ? compactToIso(day) : day
-  const index = all.findIndex((row) => row.date === isoDay)
-  if (index < 0) return ready<ZkfinCardData>(null, false)
-  const row = all[index]
-  const [summaryResult, analysisResult, risksResult] = await Promise.allSettled([
+  const legacy = datasourceConfig.data.zkfinSource === 'legacy-markdown'
+  const all = legacy ? [] : await deps.getZkfinDaily()
+  const row = legacy && deps.getZkfinAsset
+    ? await deps.getZkfinAsset(day)
+    : all.find((item) => item.date === isoDay) ?? null
+  if (!row || [row.totalAssets, row.netAssets, row.totalDebts].every((value) => value === null)) {
+    return ready<ZkfinCardData>(null, false)
+  }
+  const [summaryResult, analysisResult, risksResult, rangeResult] = await Promise.allSettled([
     deps.getZkfinSummary(day),
     deps.getZkfinAnalysis(day),
     deps.getZkfinRisks(day),
+    legacy && deps.getZkfinRange ? deps.getZkfinRange(day, 30) : Promise.resolve([]),
   ])
   const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null
   const analysis = analysisResult.status === 'fulfilled' ? analysisResult.value : null
   const risks = risksResult.status === 'fulfilled' ? risksResult.value : []
-  const trend = all
-    .filter((item) => item.date <= isoDay && item.netAssets !== null)
-    .slice(-30)
-    .map((item) => item.netAssets as number)
+  const rangeRows = rangeResult.status === 'fulfilled' ? rangeResult.value : []
+  // 区间内同一业务日期可能来自多个目录，repository 已按日期保留较晚快照。
+  const currentPoint = legacy ? rangeRows.find((item) => item.date === row.date) ?? null : null
+  const trend = legacy
+    ? (rangeRows.length > 0
+      ? rangeRows
+        .filter((item) => item.netAssets !== null)
+        .slice(-30)
+        .map((item) => item.netAssets as number)
+      : (row.netAssets === null ? [] : [row.netAssets]))
+    : all
+      .filter((item) => item.date <= isoDay && item.netAssets !== null)
+      .slice(-30)
+      .map((item) => item.netAssets as number)
+  let movers = summary?.portfolioMovers ?? []
+  if (legacy && deps.getZkfinPortfolios) {
+    const previousPoint = rangeRows.filter((item) => item.date < row.date).at(-1)
+    if (previousPoint) {
+      const [currentPortfolios, previousPortfolios] = await Promise.allSettled([
+        deps.getZkfinPortfolios(day),
+        deps.getZkfinPortfolios(isoToCompact(previousPoint.date)),
+      ])
+      if (currentPortfolios.status === 'fulfilled' && previousPortfolios.status === 'fulfilled') {
+        movers = aggregatePortfolios(currentPortfolios.value, previousPortfolios.value)
+          .filter((group) => group.change !== null && group.change !== 0)
+          .sort((a, b) => Math.abs(b.changePct ?? 0) - Math.abs(a.changePct ?? 0)
+            || Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0))
+          .map((group) => ({
+            portfolio: group.portfolio,
+            valueUsdt: group.value,
+            change1dUsdt: group.change,
+            change1dPct: group.changePct,
+          }))
+      }
+    }
+  }
+  const oneDay = summary?.changes['1d']
+  const valueOrSummary = (value: number | null | undefined, fallback: number | null | undefined) =>
+    value ?? fallback ?? null
 
   return ready({
     ...row,
+    totalAssets: valueOrSummary(row.totalAssets, summary?.totalAssets),
+    netAssets: valueOrSummary(row.netAssets, summary?.netAssets),
+    totalDebts: valueOrSummary(row.totalDebts, summary?.totalDebts),
+    totalAssetsChange: valueOrSummary(
+      row.totalAssetsChange ?? currentPoint?.totalAssetsChange,
+      oneDay?.totalAssets?.amount,
+    ),
+    totalAssetsChangePct: valueOrSummary(
+      row.totalAssetsChangePct ?? currentPoint?.totalAssetsChangePct,
+      oneDay?.totalAssets?.pct,
+    ),
+    netAssetsChange: valueOrSummary(
+      row.netAssetsChange ?? currentPoint?.netAssetsChange,
+      oneDay?.netAssets?.amount,
+    ),
+    netAssetsChangePct: valueOrSummary(
+      row.netAssetsChangePct ?? currentPoint?.netAssetsChangePct,
+      oneDay?.netAssets?.pct,
+    ),
+    totalDebtsChange: valueOrSummary(
+      row.totalDebtsChange ?? currentPoint?.totalDebtsChange,
+      oneDay?.totalDebts?.amount,
+    ),
+    totalDebtsChangePct: valueOrSummary(
+      row.totalDebtsChangePct ?? currentPoint?.totalDebtsChangePct,
+      oneDay?.totalDebts?.pct,
+    ),
     riskCount: row.riskCount ?? risks.length,
     trend,
-    movers: summary?.portfolioMovers ?? [],
+    movers,
     summary,
     analysis,
     risks,
@@ -325,13 +403,21 @@ export async function loadHomeCard<K extends keyof HomeDashboardCards>(
 export async function probeHomeCatalogs(
   cacheBust: boolean,
   signal?: AbortSignal,
+  selectedDay?: string,
 ): Promise<TextFetchResult> {
   if (!datasourceConfig.features.zkfin) {
     return dataRepository.getCatalogProbe(cacheBust, signal)
   }
+  // legacy 源不做 catalog 探测；日期尚未确定时只探测策略目录，避免请求 catalog.csv。
+  if (datasourceConfig.data.zkfinSource === 'legacy-markdown' && !selectedDay) {
+    return dataRepository.getCatalogProbe(cacheBust, signal)
+  }
+  const zkfinProbe = datasourceConfig.data.zkfinSource === 'legacy-markdown'
+    ? zkfinRepository.getSelectedDayProbe(selectedDay!, cacheBust, signal)
+    : zkfinRepository.getCatalogProbe(cacheBust, signal)
   const [strategyCatalog, zkfinCatalog] = await Promise.all([
     dataRepository.getCatalogProbe(cacheBust, signal),
-    zkfinRepository.getCatalogProbe(cacheBust, signal),
+    zkfinProbe,
   ])
   if (strategyCatalog.status !== 'ok' && zkfinCatalog.status !== 'ok') {
     return {
@@ -352,7 +438,9 @@ export async function getLatestHomeDay(
 ): Promise<string> {
   const [strategyResult, zkfinResult] = await Promise.allSettled([
     deps.getStrategyCatalog(),
-    datasourceConfig.features.zkfin ? deps.getZkfinCatalog() : Promise.resolve([]),
+    datasourceConfig.features.zkfin && datasourceConfig.data.zkfinSource === 'normalized'
+      ? deps.getZkfinCatalog()
+      : Promise.resolve([]),
   ])
   const days = [
     ...(strategyResult.status === 'fulfilled'

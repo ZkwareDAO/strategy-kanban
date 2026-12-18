@@ -2,6 +2,8 @@ import { datasourceConfig, type DatasourceConfig } from '@/data/config'
 import { http, type HttpClient } from '@/data/http'
 import { buildPath, joinUrl } from '@/data/path'
 import type { OverridablePathKey } from '@/data/contract'
+import { parseMarkdownTable } from '@/data/adapters/markdownTable'
+import { parseCsv } from '@/utils/csv'
 import {
   parseAnalysis,
   parseDailySummaryRows,
@@ -11,6 +13,17 @@ import {
   parseSummary,
   parseZkfinCatalogRows,
 } from '@/data/adapters/zkfin'
+import {
+  applyLegacyTotalAssets,
+  applyPreviousAsset,
+  dedupeLegacyRisks,
+  parseLegacyAssetReport,
+  parseLegacyDebtRows,
+  parseLegacyPortfolios,
+  parseLegacyRiskRows,
+} from '@/data/adapters/zkfinLegacy'
+import { shiftCompactDate } from '@/utils/compactDate'
+import { mapWithConcurrency } from '@/utils/concurrency'
 import type {
   ZkfinAnalysis,
   ZkfinCatalogDay,
@@ -33,19 +46,33 @@ const ZKFIN_KEYS = new Set<OverridablePathKey>([
   'zkfinRiskWarnings',
 ])
 
+function monthOf(day: string): string {
+  return day.slice(0, 6)
+}
+
+function dottedDay(day: string): string {
+  return `${day.slice(0, 4)}_${day.slice(4, 6)}_${day.slice(6, 8)}`
+}
+
 export class ZkfinDataRepository {
   private readonly config: DatasourceConfig
   private readonly client: HttpClient
+  private readonly legacy: boolean
 
   constructor(config: DatasourceConfig = datasourceConfig, client: HttpClient = http) {
     this.config = config
     this.client = client
+    this.legacy = config.data.zkfinSource === 'legacy-markdown'
   }
 
   private url(key: OverridablePathKey, params: Record<string, string> = {}): string {
     if (!ZKFIN_KEYS.has(key)) throw new Error(`Not a zkfin path: ${key}`)
     const template = this.config.paths.overrides[key] ?? this.config.paths[key]
     return joinUrl(this.config.data.zkfinBaseUrl, buildPath(template, params))
+  }
+
+  private legacyUrl(relativePath: string): string {
+    return joinUrl(this.config.data.zkfinBaseUrl, relativePath)
   }
 
   clearCache(): void {
@@ -58,58 +85,200 @@ export class ZkfinDataRepository {
     return result.rows
   }
 
+  private async text(url: string, signal?: AbortSignal): Promise<string | null> {
+    const result = await this.client.fetchTextWithStatus(url, signal)
+    if (result.status === 'error') throw new Error(`zkfin 数据读取失败：${url}`)
+    return result.text
+  }
+
   private async json<T>(url: string): Promise<T | null> {
     const result = await this.client.fetchJsonWithStatus<T>(url)
     if (result.status === 'error') throw new Error(`zkfin 数据读取失败：${url}`)
     return result.value
   }
 
+  private async firstText(urls: string[]): Promise<string | null> {
+    for (const url of urls) {
+      const text = await this.text(url)
+      if (text !== null) return text
+    }
+    return null
+  }
+
+  private legacyDayFile(day: string, name: string): string {
+    return `portfolios/${monthOf(day)}/${day}/${name}`
+  }
+
+  private legacyDebtUrls(day: string): string[] {
+    const filename = `digital_project_utc_${dottedDay(day)}.csv`
+    return [
+      `debts/${monthOf(day)}/${filename}`,
+      `debts/${filename}`,
+    ]
+  }
+
+  /** 旧 normalized 源读 catalog；legacy 已拍板不依赖日期索引，不发 catalog 请求。 */
   async getCatalog(): Promise<ZkfinCatalogDay[]> {
+    if (this.legacy) return []
     return parseZkfinCatalogRows(await this.csv(this.url('zkfinCatalog')))
   }
 
-  /** 自动刷新探针；cacheBust 由调度器开启，避免命中 HTTP/LRU 缓存 */
   async getCatalogProbe(cacheBust = false, signal?: AbortSignal) {
     const url = this.url('zkfinCatalog')
     return this.client.fetchTextWithStatus(cacheBust ? `${url}?t=${Date.now()}` : url, signal)
   }
 
   async getDailySummaries(): Promise<ZkfinDailyRow[]> {
+    // 顶层汇总 CSV 可能长期未更新，不能作为 legacy 当日数据或自动探针。
+    if (this.legacy) return []
     const rows = await this.csv(this.url('zkfinDailySummary'))
     return parseDailySummaryRows(rows)
   }
 
+  private async readLegacyAssetReport(day: string): Promise<ZkfinDailyRow | null> {
+    const markdown = await this.text(this.legacyUrl(this.legacyDayFile(day, 'daily-asset-report.md')))
+    return parseLegacyAssetReport(parseMarkdownTable(markdown))[0] ?? null
+  }
+
+  async getAssetReport(day: string): Promise<ZkfinDailyRow | null> {
+    if (!this.legacy) {
+      const rows = await this.getDailySummaries()
+      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
+      return rows.find((row) => row.date === iso) ?? null
+    }
+    const asset = await this.readLegacyAssetReport(day)
+    if (!asset) return null
+    const totalMarkdown = await this.text(
+      this.legacyUrl(this.legacyDayFile(day, 'daily-total-assets.md')),
+    )
+    const totalRows = parseMarkdownTable(totalMarkdown)
+    // 日变动只使用调用方明确提供的上一快照；此处不向前扫历史。
+    return applyLegacyTotalAssets(asset, totalRows)
+  }
+
+  /** 按明确日期读取区间和区间基期；404 跳过，网络/5xx 与当日一样显式失败。 */
+  async getAssetRange(endDay: string, days: 7 | 30 | 90): Promise<ZkfinDailyRow[]> {
+    if (!this.legacy) return this.getDailySummaries()
+    const start = shiftCompactDate(endDay, -days)
+    // 区间变化需要基期（current - days），因此窗口含首尾共 days + 1 天。
+    const dates = Array.from({ length: days + 1 }, (_, index) => shiftCompactDate(start, index))
+    const chunks = await mapWithConcurrency(dates, 6, async (day) => {
+      const asset = await this.readLegacyAssetReport(day)
+      return asset ? [asset] : []
+    })
+    // 目录日与表内数据日期可能不同（如早间同步复用前一日数据）；
+    // 同一业务日期保留较晚目录的快照，避免趋势重复点。
+    const byDate = new Map<string, ZkfinDailyRow>()
+    for (const asset of chunks.flat()) byDate.set(asset.date, asset)
+    const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
+    return points.map((asset, index) => applyPreviousAsset(
+      asset,
+      index > 0 ? points[index - 1] : null,
+    ))
+  }
+
+  /**
+   * legacy YTD 基期：从上一年末向前回探最近可用 asset-report。
+   * 只读必要窗口（最多 31 天），不存在时返回 null 由页面显示 —，不补 0。
+   */
+  async getYtdBase(day: string): Promise<ZkfinDailyRow | null> {
+    if (!this.legacy) return null
+    const year = day.slice(0, 4)
+    let cursor = shiftCompactDate(`${year}0101`, -1)
+    for (let step = 0; step < 31 && cursor; step += 1) {
+      const asset = await this.readLegacyAssetReport(cursor)
+      if (asset) return asset
+      cursor = shiftCompactDate(cursor, -1)
+    }
+    return null
+  }
+
   async getSummary(day: string): Promise<ZkfinSummary | null> {
+    if (this.legacy) return null
     const raw = await this.json<unknown>(this.url('zkfinDaySummary', { day }))
     return parseSummary(raw)
   }
 
   async getAnalysis(day: string): Promise<ZkfinAnalysis | null> {
+    if (this.legacy) return null
     const raw = await this.json<unknown>(this.url('zkfinDayAnalysis', { day }))
     return parseAnalysis(raw)
   }
 
   async getReport(day: string): Promise<string | null> {
+    if (this.legacy) return null
     return this.client.fetchText(this.url('zkfinDayReport', { day }))
   }
 
   async getPortfolios(day: string): Promise<ZkfinPortfolio[]> {
+    if (this.legacy) {
+      const markdown = await this.text(
+        this.legacyUrl(this.legacyDayFile(day, 'daily-product-positions.md')),
+      )
+      return parseLegacyPortfolios(parseMarkdownTable(markdown))
+    }
     const rows = await this.csv(this.url('zkfinPortfolios', { day }))
     return parsePortfolioRows(rows)
   }
 
   async getDebts(day: string): Promise<ZkfinDebt[]> {
+    if (this.legacy) {
+      const text = await this.firstText(this.legacyDebtUrls(day).map((url) => this.legacyUrl(url)))
+      if (text === null) return []
+      return parseLegacyDebtRows(parseCsv(text))
+    }
     const rows = await this.csv(this.url('zkfinDebts', { day }))
     return parseDebtRows(rows)
   }
 
   async getRiskWarnings(day: string): Promise<ZkfinRiskWarning[]> {
+    if (this.legacy) {
+      const dotted = dottedDay(day)
+      const base = 'daily_report'
+      const [first, second] = await Promise.all([
+        this.text(this.legacyUrl(`${base}/risk_warnings_${dotted}.md`)),
+        this.text(this.legacyUrl(`${base}/risk_warnings_part2_${dotted}.md`)),
+      ])
+      const iso = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
+      return dedupeLegacyRisks([
+        ...parseLegacyRiskRows(parseMarkdownTable(first), iso, 1),
+        ...parseLegacyRiskRows(parseMarkdownTable(second), iso, 2),
+      ])
+    }
     const rows = await this.csv(this.url('zkfinRiskWarnings', { day }))
     return parseRiskWarningRows(rows)
   }
 
+  /** 无 catalog 时只探测所选日期的文件，不请求汇总 CSV、不扫描目录。 */
+  async getSelectedDayProbe(day: string, cacheBust = false, signal?: AbortSignal) {
+    const names = [
+      this.legacyDayFile(day, 'daily-asset-report.md'),
+      this.legacyDayFile(day, 'daily-total-assets.md'),
+      this.legacyDayFile(day, 'daily-product-positions.md'),
+      `daily_report/risk_warnings_${dottedDay(day)}.md`,
+      `daily_report/risk_warnings_part2_${dottedDay(day)}.md`,
+      ...this.legacyDebtUrls(day),
+    ]
+    const results = await Promise.all(names.map((name) => {
+      const url = this.legacyUrl(name)
+      return this.client.fetchTextWithStatus(
+        cacheBust ? `${url}?t=${Date.now()}` : url,
+        signal,
+      )
+    }))
+    if (results.some((result) => result.status === 'error')) {
+      // 任一 5xx/网络错误都不按缺失处理，本轮静默跳过，下一轮重试。
+      return { text: null, status: 'error' as const }
+    }
+    return {
+      text: results.map((result) => `${result.status}:${result.text ?? ''}`).join('\n'),
+      status: 'ok' as const,
+    }
+  }
+
   async getDayBundle(day: string): Promise<ZkfinDayBundle> {
-    const [summary, analysis, risks, portfolios, debts] = await Promise.allSettled([
+    const [asset, summary, analysis, risks, portfolios, debts] = await Promise.allSettled([
+      this.legacy ? this.getAssetReport(day) : Promise.resolve(null),
       this.getSummary(day),
       this.getAnalysis(day),
       this.getRiskWarnings(day),
@@ -127,7 +296,9 @@ export class ZkfinDataRepository {
     failure('risks', risks)
     failure('portfolios', portfolios)
     failure('debts', debts)
+    failure('asset', asset)
     return {
+      asset: asset.status === 'fulfilled' ? asset.value : null,
       summary: summary.status === 'fulfilled' ? summary.value : null,
       analysis: analysis.status === 'fulfilled' ? analysis.value : null,
       risks: risks.status === 'fulfilled' ? risks.value : [],

@@ -26,6 +26,35 @@ describe('zkfin 分析风险组合区', () => {
     expect(wrapper.text()).toContain('当日分析报告未产出')
   })
 
+  it('分析字段为 null/空字符串时显示 —，不误显示 0', () => {
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: {
+        analysis: {
+          date: '2026-12-17', generatedAt: '', detailTriggered: false, detailThreshold: null,
+          summary: { netAssets: null, netAssetsChange: null, chaserChange: null, optionsChange: null, debtsChange: null, text: '' },
+          totals: {}, chaser: { market_value_change: null, principal: '' },
+          options: null, riskPoints: [], markdown: '',
+        },
+        risks: [], portfolios: [], previousPortfolios: [], debts: [],
+      },
+    })
+    expect(wrapper.text()).toContain('—')
+    expect(wrapper.text()).not.toContain('0.00 U')
+  })
+
+  it('组合缺少 parent_portfolio 时禁用母组合筛选', () => {
+    const legacyPortfolios = [
+      { portfolio: 'DEMO_P', parentPortfolio: '', currency: 'USDT', valueOfUsdt: 120 },
+    ] as ZkfinPortfolio[]
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis: null, risks: [], portfolios: legacyPortfolios, previousPortfolios: [], debts: [] },
+    })
+    const select = wrapper.get('select[aria-label="按母组合筛选"]')
+    expect(select.attributes('disabled')).toBeDefined()
+    expect(select.text()).toContain('无母组合字段')
+    expect(wrapper.text()).toContain('DEMO_P')
+  })
+
   it('组合搜索只保留匹配项，负债币种筛选同步汇总', async () => {
     const wrapper = mount(AnalysisRiskPortfolio, {
       props: { analysis: null, risks: [], portfolios, previousPortfolios: [], debts },

@@ -121,4 +121,46 @@ describe('data/http', () => {
 
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
+
+  it('探针带 signal 时不与共享 inFlight 合并，abort 不误伤业务请求', async () => {
+    const pending: Array<(response: Response) => void> = []
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      pending.push(resolve)
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'))
+      })
+    }))
+    const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    const business = client.fetchTextWithStatus('/shared.csv')
+    const controller = new AbortController()
+    const probe = client.fetchTextWithStatus('/shared.csv', controller.signal)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+
+    controller.abort()
+    await expect(probe).resolves.toEqual({ text: null, status: 'error' })
+    pending[0](okResponse('business'))
+    await expect(business).resolves.toEqual({ text: 'business', status: 'ok' })
+  })
+
+  it('带 signal 请求先发起时，后续业务请求仍独立读取不被 abort', async () => {
+    const pending: Array<(response: Response) => void> = []
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      pending.push(resolve)
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'))
+      })
+    }))
+    const client = createHttpClient({ fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    const controller = new AbortController()
+    const probe = client.fetchTextWithStatus('/shared.csv', controller.signal)
+    const business = client.fetchTextWithStatus('/shared.csv')
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+
+    controller.abort()
+    await expect(probe).resolves.toEqual({ text: null, status: 'error' })
+    pending[1](okResponse('business'))
+    await expect(business).resolves.toEqual({ text: 'business', status: 'ok' })
+  })
 })

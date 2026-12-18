@@ -18,7 +18,9 @@ function fakeClient(): HttpClient {
 describe('ZkfinDataRepository', () => {
   it('按同源 zkfin 路径读取当日文件', async () => {
     const client = fakeClient()
-    const config = normalizeConfig({ data: { zkfinBaseUrl: '/zkfin-data' } })
+    const config = normalizeConfig({
+      data: { zkfinBaseUrl: '/zkfin-data', zkfinSource: 'normalized' },
+    })
     const repository = new ZkfinDataRepository(config, client)
 
     await repository.getSummary('20261216')
@@ -40,7 +42,7 @@ describe('ZkfinDataRepository', () => {
 
   it('probeCacheBust=false 不追加时间戳，true 才追加', async () => {
     const client = fakeClient()
-    const repository = new ZkfinDataRepository(normalizeConfig({}), client)
+    const repository = new ZkfinDataRepository(normalizeConfig({ data: { zkfinSource: 'normalized' } }), client)
     await repository.getCatalogProbe(false)
     expect(client.fetchTextWithStatus).toHaveBeenLastCalledWith(
       '/zkfin-workspace/zkfin-data/catalog.csv', undefined,
@@ -53,13 +55,13 @@ describe('ZkfinDataRepository', () => {
   it('严格读取在 5xx/网络错误时抛出，而不是返回空数据', async () => {
     const client = fakeClient()
     vi.mocked(client.fetchCsvWithStatus).mockResolvedValueOnce({ rows: [], status: 'error' })
-    const repository = new ZkfinDataRepository(normalizeConfig({}), client)
+    const repository = new ZkfinDataRepository(normalizeConfig({ data: { zkfinSource: 'normalized' } }), client)
     await expect(repository.getDailySummaries()).rejects.toThrow('zkfin 数据读取失败')
   })
 
   it('读取 catalog 与 daily_summary，并复用 HTTP 缓存清理', async () => {
     const client = fakeClient()
-    const repository = new ZkfinDataRepository(normalizeConfig({}), client)
+    const repository = new ZkfinDataRepository(normalizeConfig({ data: { zkfinSource: 'normalized' } }), client)
     await repository.getCatalog()
     await repository.getDailySummaries()
     repository.clearCache()

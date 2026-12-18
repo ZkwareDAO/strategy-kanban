@@ -69,6 +69,16 @@ describe('data/config', () => {
     expect(config.data.zkfinBaseUrl).toBe('/zkfin-data')
   })
 
+  it('zkfin 真实源 legacy-markdown 为默认，normalized 需显式选择', () => {
+    expect(normalizeConfig({}).data.zkfinSource).toBe('legacy-markdown')
+    expect(normalizeConfig({ data: { zkfinSource: 'normalized' } }).data.zkfinSource)
+      .toBe('normalized')
+    expect(normalizeConfig({ data: { zkfinSource: 'bad' } }).data.zkfinSource)
+      .toBe('legacy-markdown')
+    expect(normalizeConfig({}, { zkfinSource: 'normalized' }).data.zkfinSource)
+      .toBe('normalized')
+  })
+
   it('刷新默认 30 秒且可关闭，zkfin 默认启用', () => {
     const config = normalizeConfig({ refresh: { intervalMs: 0 } })
     expect(config.refresh.intervalMs).toBe(0)

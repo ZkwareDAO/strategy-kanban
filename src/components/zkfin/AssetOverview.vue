@@ -16,9 +16,31 @@ const props = defineProps<{
   summary: ZkfinSummary | null
   currentDate: string
   summaryError?: string
+  assetError?: string
+  range?: 7 | 30 | 90
+  legacy?: boolean
 }>()
 
-const trendDays = ref<7 | 30 | 90 | 365>(30)
+const emit = defineEmits<{
+  'update:range': [range: 7 | 30 | 90]
+  retry: []
+}>()
+const localRange = ref<7 | 30 | 90>(30)
+const activeRange = computed({
+  get: () => props.range ?? localRange.value,
+  set: (value: 7 | 30 | 90) => {
+    localRange.value = value
+    emit('update:range', value)
+  },
+})
+const trendDays = computed<7 | 30 | 90 | 365>({
+  get: () => props.range ?? localRange.value,
+  set: (value) => {
+    const next: 7 | 30 | 90 = value === 7 || value === 90 ? value : 30
+    localRange.value = next
+    emit('update:range', next)
+  },
+})
 const ranges = [
   { key: '7d', label: '近 7 日', days: 7 },
   { key: '30d', label: '近 30 日', days: 30 },
@@ -31,7 +53,7 @@ const coreMetrics = computed(() => {
   return [
     {
       label: '总资产 (U)',
-      value: formatAmount(row?.totalAssets),
+      value: formatAmount(row?.totalAssets ?? props.summary?.totalAssets),
       change: row?.totalAssetsChange ?? props.summary?.changes['1d']?.totalAssets?.amount,
       pct: row?.totalAssetsChangePct ?? props.summary?.changes['1d']?.totalAssets?.pct,
     },
@@ -55,6 +77,12 @@ const rangeRows = computed(() => ranges.map((range) => {
   const assets = resolveRangeChange(props.rows, props.currentDate, range.key, 'totalAssets', props.summary)
   return { ...range, net, assets }
 }))
+const seriesHint = computed(() => props.legacy
+  ? `真实库无日期索引；趋势按所选日期向前读取 ${activeRange.value} 天（缺失日不补 0）`
+  : '')
+const trendOptions = computed<Array<7 | 30 | 90 | 365>>(() =>
+  props.legacy ? [7, 30, 90] : [7, 30, 90, 365],
+)
 
 const trendRows = computed(() => filterTrendRows(props.rows, props.currentDate, trendDays.value))
 const trendOption = computed<EChartsOption>(() => ({
@@ -99,8 +127,12 @@ const currencyOption = computed<EChartsOption>(() => ({
 
 <template>
   <div class="overview-tab">
+    <div v-if="assetError" class="block-error" role="alert">
+      <span>{{ assetError }}</span>
+      <button type="button" @click="emit('retry')">重试</button>
+    </div>
     <div v-if="summaryError" class="block-error" role="alert">
-      {{ summaryError }}；区间与趋势仍可使用 daily_summary 数据。
+      {{ summaryError }}；{{ legacy ? '区间与趋势仍按所选日期的 asset-report 读取。' : '区间与趋势仍可使用 daily_summary 数据。' }}
     </div>
     <section class="core-grid">
       <article v-for="metric in coreMetrics" :key="metric.label" class="core-card">
@@ -138,10 +170,13 @@ const currencyOption = computed<EChartsOption>(() => ({
 
     <section class="panel">
       <div class="panel-heading">
-        <h2>资产趋势</h2>
+        <div>
+          <h2>资产趋势</h2>
+          <span v-if="seriesHint">{{ seriesHint }}</span>
+        </div>
         <div class="segmented">
           <button
-            v-for="option in ([7, 30, 90, 365] as const)"
+            v-for="option in trendOptions"
             :key="option"
             type="button"
             :class="{ active: trendDays === option }"
@@ -156,7 +191,10 @@ const currencyOption = computed<EChartsOption>(() => ({
     </section>
 
     <section class="panel">
-      <div class="panel-heading"><h2>币种结构</h2><span>金额单位 U；比率按结构化字段或当日币种市值降级计算</span></div>
+      <div class="panel-heading">
+        <h2>币种结构</h2>
+        <span>{{ legacy ? '金额单位 U；占比按已映射币种合计计算（非总资产占比）' : '金额单位 U；比率按结构化字段或当日币种市值降级计算' }}</span>
+      </div>
       <div v-if="currencies.length" class="currency-layout">
         <EChartPanel :option="currencyOption" height="280px" />
         <div class="table-wrap">
@@ -180,7 +218,8 @@ const currencyOption = computed<EChartsOption>(() => ({
 
 <style scoped lang="scss">
 .overview-tab { display: flex; flex-direction: column; gap: 18px; }
-.block-error { padding: 10px 14px; border: 1px solid #fecaca; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-size: 13px; }
+.block-error { padding: 10px 14px; border: 1px solid #fecaca; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.block-error button { border: 1px solid #fca5a5; background: white; color: #b91c1c; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 .core-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .core-card {
   padding: 22px;

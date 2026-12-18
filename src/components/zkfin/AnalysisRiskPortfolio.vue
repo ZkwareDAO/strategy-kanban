@@ -92,7 +92,10 @@ const totalRows = computed(() => [
 
 function rawNumber(record: Record<string, unknown> | null, key: string): number | null {
   if (!record) return null
-  const value = Number(record[key])
+  const raw = record[key]
+  // null / 空字符串不是 0；缺失必须显示 —。
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = Number(raw)
   return Number.isFinite(value) ? value : null
 }
 
@@ -250,8 +253,8 @@ function portfolioChange(item: PortfolioGroup): string {
         <div class="panel-heading"><h2>组合持仓</h2><span>{{ filteredPortfolios.length }} / {{ portfolioGroups.length }} 组</span></div>
         <div class="filters">
           <input v-model="portfolioQuery" type="search" placeholder="搜索组合 / 母组合" aria-label="搜索组合" />
-          <select v-model="parentFilter" aria-label="按母组合筛选">
-            <option value="">全部母组合</option>
+          <select v-model="parentFilter" aria-label="按母组合筛选" :disabled="parentOptions.length === 0" :title="parentOptions.length === 0 ? '当前源缺少 parent_portfolio 字段' : ''">
+            <option value="">{{ parentOptions.length === 0 ? '无母组合字段' : '全部母组合' }}</option>
             <option v-for="parent in parentOptions" :key="parent" :value="parent">{{ parent }}</option>
           </select>
           <label class="check-filter"><input v-model="onlyMovers" type="checkbox" /> 净值变动超 1%</label>

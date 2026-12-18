@@ -1,11 +1,15 @@
 import rawConfig from '../../datasource.config.json'
 import { DEFAULT_PATHS, type OverridablePathKey } from './contract'
 
+export type ZkfinSource = 'normalized' | 'legacy-markdown'
+
 export interface DatasourceDataConfig {
   workspaceBaseUrl: string
   frontendBaseUrl: string
   klineBaseUrl: string
   zkfinBaseUrl: string
+  /** normalized=zkfin-data 契约；legacy-markdown=真实 CSV/生成 Markdown 表 */
+  zkfinSource: ZkfinSource
 }
 
 export interface DatasourceRefreshConfig {
@@ -44,6 +48,7 @@ export interface DatasourceEnv {
   frontendBaseUrl?: string
   klineBaseUrl?: string
   zkfinBaseUrl?: string
+  zkfinSource?: string
   refreshIntervalMs?: number
 }
 
@@ -53,6 +58,7 @@ export const DEFAULT_CONFIG: DatasourceConfig = {
     frontendBaseUrl: '/zkfin-workspace/frontend-data',
     klineBaseUrl: '/zkfin-workspace/kline-data',
     zkfinBaseUrl: '/zkfin-workspace/zkfin-data',
+    zkfinSource: 'legacy-markdown',
   },
   kline: {
     basePeriod: '1m',
@@ -151,6 +157,9 @@ export function normalizeConfig(raw: unknown, env: DatasourceEnv = {}): Datasour
       ),
       klineBaseUrl: pickString(env.klineBaseUrl ?? data.klineBaseUrl, defaultKline),
       zkfinBaseUrl: pickString(env.zkfinBaseUrl ?? data.zkfinBaseUrl, defaultZkfin),
+      zkfinSource: (env.zkfinSource ?? data.zkfinSource) === 'normalized'
+        ? 'normalized'
+        : 'legacy-markdown',
     },
     kline: {
       basePeriod: pickString(kline.basePeriod, DEFAULT_CONFIG.kline.basePeriod),
@@ -192,5 +201,6 @@ export const datasourceConfig: DatasourceConfig = normalizeConfig(rawConfig, {
   frontendBaseUrl: import.meta.env.VITE_DATA_FRONTEND_BASE_URL,
   klineBaseUrl: import.meta.env.VITE_DATA_KLINE_BASE_URL,
   zkfinBaseUrl: import.meta.env.VITE_DATA_ZKFIN_BASE_URL,
+  zkfinSource: import.meta.env.VITE_ZKFIN_SOURCE,
   refreshIntervalMs: Number(import.meta.env.VITE_REFRESH_INTERVAL_MS),
 })

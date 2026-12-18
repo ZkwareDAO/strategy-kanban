@@ -82,8 +82,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     const cached = cache.get(url)
     if (cached !== undefined) return { text: cached, status: 'ok' }
 
-    const pending = inFlight.get(url)
-    if (pending) return pending
+    // 带 signal 的请求（探针）独立发起，不加入共享 inFlight；
+    // 否则任一方 abort 会连带取消另一方，或探针 signal 被业务请求复用。
+    if (!signal) {
+      const pending = inFlight.get(url)
+      if (pending) return pending
+    }
 
     const request = (async (): Promise<TextFetchResult> => {
       try {
@@ -98,11 +102,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       } catch {
         return { text: null, status: 'error' }
       } finally {
-        inFlight.delete(url)
+        if (!signal) inFlight.delete(url)
       }
     })()
 
-    inFlight.set(url, request)
+    if (!signal) {
+      inFlight.set(url, request)
+    }
     return request
   }
 

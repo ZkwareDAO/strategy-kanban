@@ -72,7 +72,7 @@ const zkfinQuery = computed(() => ({ date: props.day }))
     </div>
     <div class="analysis-links">
       <router-link :to="{ path: '/zkfin', query: zkfinQuery, hash: '#analysis' }">
-        {{ card.data?.analysis ? '当日对比分析' : '仅总结 / 分析未产出' }}
+        {{ card.data?.analysis ? '当日对比分析' : '分析未产出 / 未知' }}
       </router-link>
       <router-link :to="{ path: '/zkfin', query: zkfinQuery, hash: '#risk' }">
         风险明细 →

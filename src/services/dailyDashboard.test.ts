@@ -168,19 +168,25 @@ describe('首页卡片聚合', () => {
   })
 
   it('D 卡以 daily_summary 当日行判定有无数据，并附风险与迷你趋势', async () => {
-    const dependencies = deps({
-      getZkfinDaily: async () => [
-        daily({ date: '2026-12-17', netAssets: 790000 }),
-        daily(),
-      ],
-    })
-    const card = await loadZkfinCard('20261218', dependencies)
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'normalized'
+    try {
+      const dependencies = deps({
+        getZkfinDaily: async () => [
+          daily({ date: '2026-12-17', netAssets: 790000 }),
+          daily(),
+        ],
+      })
+      const card = await loadZkfinCard('20261218', dependencies)
 
-    expect(card.hasData).toBe(true)
-    expect(card.data?.netAssets).toBe(800000)
-    expect(card.data?.riskCount).toBe(3)
-    expect(card.data?.trend).toEqual([790000, 800000])
-    expect((await loadZkfinCard('20261219', dependencies)).hasData).toBe(false)
+      expect(card.hasData).toBe(true)
+      expect(card.data?.netAssets).toBe(800000)
+      expect(card.data?.riskCount).toBe(3)
+      expect(card.data?.trend).toEqual([790000, 800000])
+      expect((await loadZkfinCard('20261219', dependencies)).hasData).toBe(false)
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+    }
   })
 
   it('features.zkfin=false 时不请求 zkfin 数据', async () => {
@@ -211,6 +217,132 @@ describe('首页卡片聚合', () => {
       datasourceConfig.features.zkfin = original
       strategy.mockRestore()
       zkfin.mockRestore()
+    }
+  })
+
+  it('首页探针 legacy 只比对所选日期文件，未定日期不回退 catalog', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    const originalFeature = datasourceConfig.features.zkfin
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    datasourceConfig.features.zkfin = true
+    const strategy = vi.spyOn(dataRepository, 'getCatalogProbe').mockResolvedValue({
+      text: 'strategy-catalog', status: 'ok',
+    })
+    const catalog = vi.spyOn(zkfinRepository, 'getCatalogProbe')
+    const selected = vi.spyOn(zkfinRepository, 'getSelectedDayProbe').mockResolvedValue({
+      text: 'day-files', status: 'ok',
+    })
+    try {
+      await expect(probeHomeCatalogs(false)).resolves.toEqual({
+        text: 'strategy-catalog', status: 'ok',
+      })
+      expect(catalog).not.toHaveBeenCalled()
+      expect(selected).not.toHaveBeenCalled()
+
+      const result = await probeHomeCatalogs(true, undefined, '20261217')
+      expect(result.status).toBe('ok')
+      expect(result.text).toContain('day-files')
+      expect(selected).toHaveBeenCalledWith('20261217', true, undefined)
+      expect(catalog).not.toHaveBeenCalled()
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+      datasourceConfig.features.zkfin = originalFeature
+      strategy.mockRestore()
+      catalog.mockRestore()
+      selected.mockRestore()
+    }
+  })
+
+  it('legacy D 卡以 asset-report 核心值判定有数据，无历史时变动为 —', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    try {
+      const asset = daily({ date: '2026-12-17', netAssetsChange: null, netAssetsChangePct: null })
+      const getZkfinRange = vi.fn(async () => [asset])
+      const card = await loadZkfinCard('20261217', deps({
+        getZkfinAsset: async () => asset,
+        getZkfinRange,
+      }))
+      expect(card.hasData).toBe(true)
+      expect(card.data?.netAssets).toBe(800000)
+      expect(card.data?.netAssetsChange).toBeNull()
+      expect(card.data?.trend).toEqual([800000])
+      expect(getZkfinRange).toHaveBeenCalledWith('20261217', 30)
+      const missing = await loadZkfinCard('20261216', deps({
+        getZkfinAsset: async () => null,
+      }))
+      expect(missing.hasData).toBe(false)
+      const emptyRow = await loadZkfinCard('20261215', deps({
+        getZkfinAsset: async () => daily({ totalAssets: null, netAssets: null, totalDebts: null }),
+      }))
+      expect(emptyRow.hasData).toBe(false)
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+    }
+  })
+
+  it('legacy D 卡日变动取区间内上一可用点，组合异动由两期 product-positions 计算', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    try {
+      const previous = daily({
+        date: '2026-12-16',
+        totalAssets: 1100000,
+        netAssets: 700000,
+        totalDebts: 400000,
+        netAssetsChange: 0,
+        netAssetsChangePct: null,
+      })
+      const current = daily({
+        date: '2026-12-17',
+        totalAssets: 1200000,
+        netAssets: 800000,
+        totalDebts: 400000,
+        netAssetsChange: 100000,
+        netAssetsChangePct: 0.142857,
+      })
+      const portfoliosByDay: Record<string, Array<{
+        date: string; portfolio: string; parentPortfolio: string; currency: string
+        balance: number | null; valueOfUsdt: number | null; price: number | null; shares: number | null
+      }>> = {
+        20261217: [
+          { date: '2026-12-17', portfolio: 'P_UP', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1200, price: 1, shares: null },
+          { date: '2026-12-17', portfolio: 'P_DOWN', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 900, price: 1, shares: null },
+          { date: '2026-12-17', portfolio: 'P_FLAT', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 500, price: 1, shares: null },
+        ],
+        20261216: [
+          { date: '2026-12-16', portfolio: 'P_UP', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1000, price: 1, shares: null },
+          { date: '2026-12-16', portfolio: 'P_DOWN', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 1000, price: 1, shares: null },
+          { date: '2026-12-16', portfolio: 'P_FLAT', parentPortfolio: '', currency: 'USDT', balance: 1, valueOfUsdt: 500, price: 1, shares: null },
+        ],
+      }
+      const getZkfinPortfolios = vi.fn(async (day: string) => portfoliosByDay[day] ?? [])
+      // getAssetReport 返回原始 asset 行（无日变动），由区间点补齐。
+      const rawAsset = daily({
+        date: '2026-12-17',
+        totalAssets: 1200000,
+        netAssets: 800000,
+        totalDebts: 400000,
+        netAssetsChange: null,
+        netAssetsChangePct: null,
+      })
+      const card = await loadZkfinCard('20261217', deps({
+        getZkfinAsset: async () => rawAsset,
+        getZkfinRange: async () => [previous, current],
+        getZkfinPortfolios,
+      }))
+
+      expect(card.data?.netAssetsChange).toBe(100000)
+      expect(card.data?.netAssetsChangePct).toBe(0.142857)
+      expect(card.data?.trend).toEqual([700000, 800000])
+      expect(getZkfinPortfolios).toHaveBeenCalledWith('20261217')
+      expect(getZkfinPortfolios).toHaveBeenCalledWith('20261216')
+      expect(card.data?.movers.map((mover) => mover.portfolio)).toEqual(['P_UP', 'P_DOWN'])
+      expect(card.data?.movers[0]).toMatchObject({
+        portfolio: 'P_UP', valueUsdt: 1200, change1dUsdt: 200, change1dPct: 0.2,
+      })
+    } finally {
+      datasourceConfig.data.zkfinSource = original
     }
   })
 
