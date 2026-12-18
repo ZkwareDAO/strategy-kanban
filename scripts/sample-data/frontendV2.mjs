@@ -77,7 +77,7 @@ function esc(value) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-function toCsv(header, rows) {
+export function toCsv(header, rows) {
   return `${[header.join(','), ...rows.map((row) => row.map(esc).join(','))].join('\n')}\n`
 }
 

@@ -7,6 +7,7 @@ import type {
   ZkfinSummary,
 } from '@/models/zkfin'
 import { dataRepository } from '@/data'
+import { datasourceConfig } from '@/data/config'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
 import { loadOrderPositions } from './livePerformance'
 import { groupBacktestRuns, type BacktestRunGroupRow } from './backtestRuns'
@@ -221,6 +222,7 @@ export async function loadZkfinCard(
   day: string,
   deps = defaultDashboardDependencies,
 ): Promise<DashboardCard<ZkfinCardData>> {
+  if (!datasourceConfig.features.zkfin) return ready(null, false)
   const all = await deps.getZkfinDaily()
   const isoDay = /^\d{8}$/.test(day) ? compactToIso(day) : day
   const index = all.findIndex((row) => row.date === isoDay)

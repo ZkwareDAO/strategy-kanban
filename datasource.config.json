@@ -1,7 +1,8 @@
 {
   "data": {
     "frontendBaseUrl": "/frontend-data",
-    "klineBaseUrl": "/kline-data"
+    "klineBaseUrl": "/kline-data",
+    "zkfinBaseUrl": "/zkfin-data"
   },
   "kline": {
     "basePeriod": "1m",

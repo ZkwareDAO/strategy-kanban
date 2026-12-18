@@ -27,6 +27,7 @@ import { SYMBOLS, generateSymbolMarket, startOfUtcDay } from './market.mjs'
 import { STRATEGIES } from './strategies.mjs'
 import { writeText, ensureDir, removeDir, linkDir, LinkResult } from './fsx.mjs'
 import { writeFrontendDataV2 } from './frontendV2.mjs'
+import { writeZkfinData } from './zkfin.mjs'
 
 const MS_PER_DAY = 86400000
 /** 默认 21 天：覆盖区间统计「上周一 ~ 今天」的最坏情况 */
@@ -64,15 +65,15 @@ const HELP = `示例数据生成器
   --no-link    只写入 sample-data/，不建立 public/ 符号链接
   -h, --help   显示本帮助
 
-产物写入 sample-data/frontend-data（v2 布局）与 sample-data/kline-data，
-并链接到 public/frontend-data、public/kline-data。
+产物写入 sample-data/frontend-data（v2 布局）、sample-data/kline-data 与
+sample-data/zkfin-data，并链接到 public/ 下同名目录。
 已存在的真实目录或指向别处的软链不会被覆盖。
 `
 
 /** 建立 public/ 下的符号链接，返回被跳过路径的提示信息 */
 function linkPublicDirs(repoRoot, sampleRoot) {
   const notes = []
-  for (const name of ['frontend-data', 'kline-data']) {
+  for (const name of ['frontend-data', 'kline-data', 'zkfin-data']) {
     const linkPath = join(repoRoot, 'public', name)
     const targetPath = join(sampleRoot, name)
     const { result, current } = linkDir(linkPath, targetPath, sampleRoot)
@@ -133,6 +134,9 @@ function main() {
     marketBySymbol,
     todayMs,
   })
+
+  console.log('[sample-data] 生成 zkfin-data（120 个可用日的合成资产/风险/组合）...')
+  writeZkfinData({ sampleRoot, todayMs, days: 120 })
 
   const runtimeCount = STRATEGIES.reduce((sum, strategy) => sum + strategy.symbols.length, 0)
   console.log(

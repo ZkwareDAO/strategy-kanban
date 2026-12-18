@@ -74,9 +74,13 @@ export function linkDir(linkPath, targetPath, safeRoot) {
   // 用相对路径建链，便于整个仓库目录被移动或挂载到别处
   const relTarget = relative(dirname(resolve(linkPath)), absTarget)
 
+  // Windows 普通用户通常无权创建目录符号链接；junction 不需要该权限，且只用于本地样例目录。
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  const linkTarget = linkType === 'junction' ? absTarget : relTarget
+
   if (!exists(linkPath)) {
     ensureDir(dirname(resolve(linkPath)))
-    symlinkSync(relTarget, linkPath)
+    symlinkSync(linkTarget, linkPath, linkType)
     return { result: LinkResult.CREATED }
   }
 
@@ -93,7 +97,7 @@ export function linkDir(linkPath, targetPath, safeRoot) {
   // 仅当现有链接指向 sample-data 内部时才替换——那是脚本自己的产物
   if (currentTarget === safeRoot || currentTarget.startsWith(`${safeRoot}/`)) {
     unlinkSync(linkPath)
-    symlinkSync(relTarget, linkPath)
+    symlinkSync(linkTarget, linkPath, linkType)
     return { result: LinkResult.REPLACED }
   }
 
