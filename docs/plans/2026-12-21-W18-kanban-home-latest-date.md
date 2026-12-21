@@ -96,3 +96,17 @@
   - 真实数据静态服务（`.work/w18/serve.mjs` + `verify.mjs`，headless Chrome）：`?date=20261218` → D 卡 1,245,841.01 / 825,832.23 / 420,008.79 等 + A/B/C 三卡「当日无数据」占位（cardCount 4、emptyCardCount 3、wholeEmpty false）；`?date=20261221` → 整页空态 + 最近有数据日期 2026-12-18，无 12-18 数值（`home-20261221-empty.png`）；无 query 默认 20261218 且「最新数据」按钮切日（`home-default-20261218.png`、`home-click-latest.png`）；`?date=20261214` 回归（`home-20261214.png`，A/B/D 正常、C 卡占位见偏差）；`/strategy?date=20261221` 与手选 20261221 空态（`strategy-20261221.png`、`strategy-manual-20261221.png`）；12-14 区间统计回归（`strategy-performance-20261214.png`）；TokenDetailV2 20261221 空态（`token-detail-v2-20261221.png`）；console error 0 / exception 0（网络 404 均为缺失日/探针缺文件预期请求）；1440 与 375px 无横向溢出（`browser-verify.json`、`browser-summary.jsonl`、`home-20261218-375.png`、`strategy-20261214-375.png`）；截图含 `zkfin-20261218.png`。
 - 偏差与说明：真实源 20261214 的 C 卡无 discovery 数据（`discovery/runs.csv` 最新 20260820、当日 `backtest_runs.csv` 无 discovery 行），按规格显示「当日无数据」占位（原 W10 为整卡消失），A/B/D 卡数据正常——属数据源现状，验收单 #5「20261214 四卡正常」请组长/主人按此口径核验；`dailyDashboard.test.ts` 一处旧 fixture 日期改为 12-18 以匹配规格 v2；CRG 已 update（不提交 `.code-review-graph/`）。
 - 回执：已回执组长（`msg_60d7bab88fac`），待组长发起 开发-test 独立复核。
+
+## W18-R1 返工（2026-12-22，独立复核未通过：0 Critical / 1 Major / 2 Minor）
+
+> 复核结论：`zkprojects/zktrader1.0/pr3f/r2c/2026-12-22/W18-kanban-home-复核结论-2026-12-22.md`（38685a9）。验收单 #1–#4 与工程门禁均通过；仅 M1/m1 需修，在现有分支 `feat/w18-home-latest-date` 继续提交，不新开 W 号。
+
+### 返工范围（只做这些）
+1. **Major M1**：375px 首页在策略有数据日（`?date=20261214`）横向溢出 38px（innerWidth 375 / scrollWidth 413）——`StrategyCard.vue` 的 `.mini-row` grid 固定最小宽 `120+130+92+20=362px` > 375 视口卡片内容区约 266px，PnL 列被裁出屏。修：窄屏响应式（如 `@media (max-width: 640px)` 改两列/换行/`minmax(0,1fr) auto`，让名称/笔数·胜率/盈亏完整可见，不截断数值），复核 20261214 首页 375px 所有卡片无溢出（`scrollWidth==375`、无元素 right>innerWidth）。
+2. **Minor m1**：375px 首页「最新数据」按钮文字竖排折行；`.date-tools`/`.latest-btn` 加 `white-space: nowrap`，`.page-heading`/`.date-tools` 窄屏允许换行/收紧日期选择器，按钮保持一行、不溢出。
+3. **证据**：补 375px @ `?date=20261214` headless Chrome 截图与 `scrollWidth==375` 证据（`.work/w18-r1/`，含溢出元素扫描结果）；m1 修复后 375 首页「最新数据」按钮单行截图。
+4. **回归重测**：`npm run test:run`、`npm run type-check`、`npm run build` 全过；20261218、20261221、20261214（1440 与 375）、策略看板 20261221 空态、区间统计 12-14 回归、console 0 error 全部重测（证据 `.work/w18-r1/`）。
+5. **提交**：commit 带 `[W18]`（如 `fix: W18-R1 375 首页策略卡溢出与最新数据按钮折行 [W18]`）；push `origin/feat/w18-home-latest-date`（先 fetch、落后 rebase、禁 force、不合 main）；plan 回写 W18-R1 并镜像 zkprojects（协调者做）；不改 wb/版本需求；完成后回执组长，随后转 开发-test 增量复核。
+
+### 不在 R1 范围（记录，不阻塞）
+- m2：`npm run build` 会把 `public/` 三个数据 junction 拷贝进 `dist`（约 1.7G、耗时约 71s），`dist` 在 `.gitignore` 未入库未部署；组长 R1 未列入，保留为已知事项，不在本次改动。
