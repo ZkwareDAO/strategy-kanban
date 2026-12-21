@@ -1,0 +1,87 @@
+# W18 kanban 首页最新日期与空态卡 实现 plan（2026-12-21）
+
+- 需求编号：kanban-home-latest-date-zkfin ｜ W：W18 ｜ 开发小组：开发-大南山 ｜ 验收人：主人
+- 需求规格：`D:\workspace\work\qpw_zkware\zkprojects\zktrader1.0\kanban\kanban-home-latest-date-zkfin-需求规格.md`
+- 验收单 v1：`...\kanban\验收单\kanban-home-latest-date-zkfin.md`
+- 项目档案/产品 AGENTS/原话：`...\kanban\项目档案.md`、`AGENTS.md`、`chat\kanban-home-latest-date-zkfin.md`
+- 仓库/worktree：`D:\orcaworkspaces\trading-review-frontend\w18-home-latest`（分支 `feat/w18-home-latest-date`，基线 `feat/w10-kanban-v1@e3e1d5b`；`public/{frontend-data,kline-data,zkfin-data}` 已建 junction 指向 `D:\wsl_cache\workspace\trading-review-data\`，gitignore 内）
+- 真实数据现状（2026-12-21 实测，规格 v2 口径）：策略 catalog 最新 `20261214`（.11 自 12-15 无产出）；zkfin 目录 20261214~20261221 存在，但各目录 `daily-asset-report.md` 内数据日期：`20261214→2026-12-14`、`20261217→2026-12-17`、`20261218→2026-12-17`（滞后一日）、`20261219/20261220/20261221→2026-12-18`（同一份 12-18 资产数据）；→ **zkfin 资产数据最新日 = 2026-12-18**（不是目录名 20261221），最新可用日 = max(20261214, 20261218) = **2026-12-18**。`datasource.config.json`：`zkfinSource=legacy-markdown`、`zkfinBaseUrl=/zkfin-data`。
+
+## 调研结论（CRG 定位：feat/w18-home-latest-date 已 build，187 files/1725 nodes）
+
+- **首页视图**：`src/views/DailyDashboard.vue`——`onMounted` 在 legacy 下跳过 `getLatestHomeDay()` 且 `latestAvailable=''`；「最新数据」按钮 `v-if="zkfinSource !== 'legacy-markdown'"` 被隐藏；默认日期 `preferredCompactDate(route.query.date, appStore.date, zkfinLatest='', today)`；`allEmpty` 判四卡全无；`showLatestHint` 依赖 `latestAvailable`。
+- **卡片组件**：`src/components/dashboard/CardShell.vue` 根节点 `v-if="card.status !== 'ready' || card.hasData"` → ready 且无数据时整卡消失；子卡 `StrategyCard.vue`、`ReplayCard.vue`/`DiscoveryCard.vue`（经 `RunCard.vue`）、`ZkfinCard.vue` 均套 CardShell。
+- **首页数据服务**：`src/services/dailyDashboard.ts`——`loadHomeDashboard/loadHomeCard/loadStrategyCard/loadReplayCard/loadDiscoveryCard/loadZkfinCard`（legacy 走 `deps.getZkfinAsset(day)` → `zkfinRepository.getAssetReport(day)`）、`getLatestHomeDay`（目前仅合并 strategy catalog 与 normalized zkfin catalog，legacy 忽略）、`probeHomeCatalogs`（legacy 用 `getSelectedDayProbe`）。
+- **zkfin legacy 仓储**：`src/data/repository/zkfinRepository.ts`——`readLegacyAssetReport(day)` 读 `portfolios/YYYYMM/YYYYMMDD/daily-asset-report.md`（`legacyDayFile`，404 返回 null 不缓存、有 in-flight 去重 `legacyAssetPromises`、正缓存 `legacyAssetCache`）；`getCatalog()` legacy 返回 `[]`；`getSelectedDayProbe(day)` 仅探所选日；`getAssetReport/getAssetRange/resolveLegacyDataDate/getSummary/getAnalysis/getRisks/getPortfolios/getDebts`。
+- **日期工具**：`src/utils/compactDate.ts`（`preferredCompactDate/shiftCompactDate/isAfterToday/toCompactDate`）；`src/services/catalog.ts`（`getLatestCatalogDay`）。
+- **日期选择/策略看板**：`src/components/common/DateStepper.vue`（`el-date-picker` 无 `disabled-date`，仅「后一日」按今天禁用）；`src/views/StrategyOverview.vue`（默认日期 `getLatestCatalogDay()`；`handleDateChange` → `strategyStore.fetchRuntimes(date)` + `loadPerformance(date)`）；`StrategyList.vue` 用 DateStepper；`DailyReplayOverview.vue`、`PerformanceOverview.vue`（默认区间 catalog 最新往前 7 天；区间统计按 `catalog.filter(hasLive)` 取天）、`TokenDetailV2.vue` 默认日期用 catalog。
+- **测试基线**：`src/services/dailyDashboard.test.ts`、`catalog.test.ts`、`utils/compactDate.test.ts`、`components/dashboard/CardShell.test.ts`、`components/dashboard/ZkfinCard.test.ts`、`views/ZkfinDashboard*.test.ts`、`data/repository/zkfinRepository.test.ts`、`zkfinLegacyRepository.test.ts`、`components/strategy/StrategyList.test.ts` 等 53 个 test 文件；`npm run test:run`、`npm run type-check`、`npm run build`。
+- **复用/扩展/新建**：
+  - 复用：`CardShell` 体系、`dailyDashboard` 依赖注入模式（测试注入 mock deps）、`zkfinRepository` 的 legacy 读取与 in-flight 去重、`compactDate` 工具、`scripts/dev-data-server.mjs`/vite 数据映射思路。
+  - 扩展：`CardShell` 增加空数据占位渲染；`DailyDashboard.vue` 恢复 legacy 最新日与按钮、默认日期逻辑；`dailyDashboard.ts` 的 `getLatestHomeDay` 支持 legacy zkfin 有界向前探测；`zkfinRepository` 增加 legacy 最新可用日探测（有界回探 `portfolios/YYYYMM/YYYYMMDD/daily-asset-report.md`，404 跳过）；`DateStepper` 仅限制未来日期（不锁 catalog）。
+  - 新建：纯函数辅助（如 `resolveHomeDefaultDate`、legacy 最新日探测边界常量）与对应单测。
+
+## 约束核对表
+
+| 约束 | 取值 | 来源 |
+| --- | --- | --- |
+| 基线/分支 | 从 `feat/w10-kanban-v1@e3e1d5b` 新建 `feat/w18-home-latest-date`（新 worktree `w18-home-latest`）；不合 main、不 push main；功能分支可 push（禁 force） | 派单/规格 |
+| 最新可用日 | `max(策略 catalog 最新可用日, zkfin 资产数据日)`，均 ≤ 今天；现为 max(20261214, 20261218) = **20261218** | 规格 v2/验收 v2 #3 |
+| zkfin 数据日口径 | 以 `portfolios/YYYYMM/YYYYMMDD/daily-asset-report.md` 内数据日期（`Date`/「数据日期」）为准，**不得按目录名**；仅当报告数据日期 == 所选日期才算该日 zkfin 有当日数据；目录存在但报告日期不符（20261219~21 均为 12-18）→ 当日无数据/空态/提示最近数据日 12-18 | 规格 v2/验收 v2 #2 |
+| zkfin legacy 最新日 | 无索引，有界向前探测报告文件（从今天起向前最多 31 天），取报告内数据日期（现为 2026-12-18）；404 跳过、不无限扫描；网络/5xx 不误判为命中 | 规格 v2/派单 |
+| 首页当日卡片 | zkfin 该日有数据 → 正常 D 卡；A/B/C 无数据 → 显示「当日无数据」占位卡（不整卡消失）；四类全无 → 保留整页空态；`?date=20261221` 不得把 12-18 资产当 12-21 展示 | 规格 v2/验收 v2 #1/#2 |
+| 首页默认日期（无 query） | 优先今天（当天有任一数据：zkfin 当日数据或 strategy catalog）；否则最新可用日（现 20261218）；再否则今天（展示空态/提示） | 规格 v2/验收 v2 #3 |
+| 「最新数据」按钮 | legacy-markdown 下恢复显示，点击切到最新可用日；无最新可用日时禁用 | 规格/验收 #2 |
+| 策略看板/区间统计日期 | 可手选任意日期 ≤ 今天（不锁 catalog 最新日；仅未来日期不可选/提示）；无数据给空态/提示不报错；原区间统计功能与口径（catalog hasLive 等）回归不变 | 规格/验收 #3 |
+| 数据只读 | 纯前端静态读取；不改数据源/数据格式/区间统计口径；不读 key；不部署、不合流 | 规格/红线 |
+| 工程 | commit 带 `[W18]`；plan 落 repo `docs/plans/` 并镜像 zkprojects `pr3f/r2c/2026-12-21/`；证据 `.work/w18/`（不提交）；`.code-review-graph/` 不提交；不直接改 wb/版本需求 | 派单/规格 |
+
+## 实现任务（TDD：先红后绿）
+
+### Task 0 基线确认与 CRG
+- `git status` 干净、HEAD=e3e1d5b 分支 `feat/w18-home-latest-date`；跑一遍 `npm run test:run` 记录基线（如既有失败记录原始输出，不顺手修范围外问题，报组长）。
+- CRG：已在本 worktree build；改完代码跑 `code-review-graph update`；`.code-review-graph/` 不提交。
+
+### Task 1 服务层：zkfin 数据日期口径、legacy 最新可用日与首页默认日期（先写单测）
+1. `src/data/repository/zkfinRepository.ts` 新增 legacy 数据日期解析（**规格 v2 核心**）：
+   - **最新资产数据日**（如 `getLatestAvailableDataDay(today, maxLookbackDays)`）：从 `today`（YYYYMMDD，UTC 今天）起逐日向前最多 `MAX_LEGACY_LOOKBACK_DAYS`（31 天，常量导出）天，读 `portfolios/YYYYMM/YYYYMMDD/daily-asset-report.md` 并解析表内数据日期（现有 `readLegacyAssetReport`/`parseLegacyAssetReport` 已有，但注意其按目录缓存）；命中报告的 `date` 即 zkfin 资产数据日（实测 dir 20261221 报告日期=2026-12-18 → 返回 `20261218`）；404 跳过；5xx/网络错误不作为命中（跳过该日继续/记录，不无限扫描）；全部未命中返回 `''`。
+   - **按数据日期取资产**（如 `getAssetForDataDate(day)`）：所选日 D 的 zkfin 当日数据 = 某目录的 `daily-asset-report.md` 报告数据日期 == D 的资产行。因目录是同步日、数据日期可滞后（实测 dir 20261218 报告为 12-17，dir 20261219/20/21 报告为 12-18）：先看 dir D，再向后有界探测 dir D+1..D+LOOKAHEAD（建议 7 天，不超过今天+1 或到 404 停）；命中 `asset.date === iso(D)` 返回该 asset（保留 `sourceDay` 为承载目录），否则返回 `null`。`D=20261221`：dir 21 报告日期 12-18 ≠ 21、无更晚目录 → `null`（不得把 12-18 资产当 12-21）。`D=20261218`：dir 18 报告 12-17，dir 19 报告 12-18 → 返回 12-18 资产。
+   - 保持现有 `getAssetReport/getAssetRange/resolveLegacyDataDate/getSelectedDayProbe` 行为不变（ZkfinDashboard 回归），新方法独立供首页用；不请求汇总 CSV/目录索引。
+   - 单测（`zkfinRepository.test.ts` 或新测试）：最新数据日：dir today 报告 12-18 → `20261218`；今天目录缺失/404 回退；超过上界返回空且请求次数有界；5xx 不误判为命中。按数据日取资产：D=20261218 经 dir+1 命中 12-18；D=20261221 返回 null；D=20261214 dir 当日命中；报告缺失/404 不报错。
+2. `src/services/dailyDashboard.ts`：
+   - `loadZkfinCard` legacy 分支改用按数据日期取资产（`getAssetForDataDate(day)`，deps 注入新可选 dep，默认调 repository）：asset 为 null（报告日期≠所选日）→ `ready(null, false)`（首页显示占位/空态）；命中则 D 卡显示该日资产（`row.date` 为所选日 ISO）。
+   - `getLatestHomeDay`：策略 catalog 最新（≤ 今天）与 zkfin 最新数据日（normalized: `getZkfinCatalog()`；legacy: `getLatestAvailableDataDay(today)`）取 max；两者都无返回 `''`；deps 注入可测，既有测试不破。
+   - 抽取纯函数（如 `resolveHomeDefaultDate({ queryDate, todayHasData, latestAvailable, today })`）：有 query 用 query；无 query 时今天有数据→今天；否则 latestAvailable→latestAvailable；否则 today。
+   - 单测覆盖：legacy 下 max(20261214, 20261218)=20261218；`loadZkfinCard('20261221')` 无数据（不展示 12-18）；`loadZkfinCard('20261218')` 有 12-18 数据；今天有数据优先今天；今天无数据用最新可用日；全无回退今天；normalized 行为不回退。
+
+### Task 2 首页 UI：占位卡 + 最新数据按钮 + 默认日期
+1. `CardShell.vue`：新增可选 prop（如 `emptyText?: string` / `showEmpty?: boolean`）；`ready && !hasData` 且允许占位时渲染卡片（保留标题、链接位）并在内容区显示「当日无数据」占位（样式与 `.card-state` 一致，最小高度保持）；`loading`/`error` 行为不变；未传 prop 时保持旧行为（不破坏其他页面/既有测试）。单测更新/新增 `CardShell.test.ts`。
+2. `DailyDashboard.vue`：
+   - `onMounted`：始终调用 `getLatestHomeDay()` 设 `latestAvailable`（legacy 也设）；默认日期用 Task 1 纯函数（无 query 时优先今天有数据，否则最新可用日，否则今天）；更新 query 与 appStore；`autoRefresh` 的 legacy baseline 逻辑保留。
+   - 「最新数据」按钮：去掉 legacy 隐藏条件，`latestAvailable` 为空时禁用；点击 `goLatest()` 切到最新可用日并加载（20261221 展示 zkfin 数据）。
+   - 占位卡：非 `allEmpty` 时，A/B/C 无数据卡传 `emptyText="当日无数据"` 显示占位；`allEmpty` 为 true 时保留整页空态（`.whole-empty`），不显示占位卡（或按测试固定为与整页空态一致，不重复堆叠）；`showLatestHint` 在 legacy 下也能工作（有 latestAvailable 且当前空时提示最近有数据日期）。
+   - 组件/逻辑单测（可测抽出的逻辑 + `@vue/test-utils` 挂载 DailyDashboard 并 mock 路由/仓库，参考 `ZkfinDashboard.test.ts` 模式）：`?date=20261218` 渲染 D 卡（12-18 资产）+ 3 张「当日无数据」占位；`?date=20261221` 四类全无渲染整页空态（不展示 12-18 资产）+ 最近有数据日期 2026-12-18 提示；legacy 显示「最新数据」按钮且点击切到 20261218。
+3. `ZkfinDashboard.vue` 回归：不改其行为（首页改动仅影响 DailyDashboard/CardShell；若 CardShell 默认行为保持，ZkfinDashboard 测试应全绿）。
+
+### Task 3 策略看板/区间统计日期
+1. `DateStepper.vue`：可手选任意日期（不按 catalog 限死）；仅未来日期不可选（`el-date-picker` 加 `disabled-date` 仅禁用 > 今天，`step` 后一日已按 `isAfterToday` 禁用）；`onPick` 对非法/未来值防御。
+2. `StrategyOverview.vue` / `StrategyList.vue` / `DailyReplayOverview.vue` / `PerformanceOverview.vue` / `TokenDetailV2.vue`：核对无 catalog 上限锁定；手选 `20261221`（策略无数据）时显示空态/提示、不抛错、不卡死；`PerformanceOverview` 区间统计按 catalog `hasLive` 过滤口径不变；`TokenDetailV2` 默认日期保持 catalog 最新（有数据）即可，不要求改默认。
+3. 单测：`compactDate.test.ts`/`StrategyList.test.ts` 或新增测试覆盖：日期 20261221 可传入并触发查询；无数据返回空态不报错；12-14 区间口径测试保持通过。
+
+### Task 4 构建与真实数据验证（证据 `.work/w18/`）
+1. `npm run test:run`（全绿，贴原始输出/exit code；新增测试先红后绿记录）、`npm run type-check`、`npm run build`（全过；如 build 因 public 真实数据拷贝慢/大，记录耗时，不提交 dist）。
+2. 本地静态服务挂真实数据：`dist` + 数据映射（可用 `scripts/dev-data-server.mjs` 或自写 `.work/w18/serve.mjs` 把 `/frontend-data`、`/kline-data`、`/zkfin-data` 映射到 `D:\wsl_cache\workspace\trading-review-data\*`，避免把真实数据复制进 dist/提交）。
+3. 浏览器核验（Chrome DevTools MCP 或 headless Chrome，记录 console/网络；按规格/验收单 v2）：
+   - `/?date=20261218`：D·当日 zkfin 卡显示 12-18 资产真实数据（总资产约 1,245,841、净资产约 825,832 等非空），A/B/C 三卡显示「当日无数据」占位不消失；
+   - `/?date=20261221`：不得把 12-18 资产当 12-21 展示——视为当日无数据 → 四类全无整页空态 + 最近有数据日期 2026-12-18 提示（D 卡不显示 12-18 数值）；
+   - `/`（无 query）：默认日期 = 20261218（今天 20261221 无当日数据，最新可用日 = max(20261214, 20261218)）；显示「最新数据」按钮；从其他日期点「最新数据」切到 20261218 并展示 zkfin；
+   - `/?date=20261214`：四卡正常回归（策略 A/B/C 有数据 + zkfin 12-14 资产）；
+   - `/strategy?date=20261221` 与手选 20261221：空态/提示、不报错；`/strategy?date=20261214` 与 `/strategy?tab=performance&...` 12-14 区间统计回归正常；
+   - console 0 error；桌面与 375px 无横向溢出；截图 `home-20261218.png`、`home-20261221-empty.png`、`home-20261214.png`、`strategy-20261221.png`、`strategy-performance-20261214.png`、375 截图等。
+4. 证据落 `.work/w18/`（原始输出、curl/console 记录、截图、git show --stat）；commit 带 `[W18]`（如 `feat: W18 首页最新可用日与空态占位卡 [W18]`，可拆小 commit 均带 `[W18]`）；功能分支可 push（先 fetch、落后先 rebase、禁 force）；不合 main、不 push main、不部署；plan 回写 dev完成与交付点并镜像 zkprojects（协调者做）。
+
+## 缺口/冲突
+- **已按组长 2026-12-21 规格/验收单 v2 修订**：zkfin 数据日以 `daily-asset-report.md` 内数据日期为准（非目录名）；最新可用日 = max(20261214, 20261218) = 2026-12-18；`?date=20261221` 不展示 12-18 资产。
+- **数据实测补充**（供复核）：dir 20261218 的 `daily-asset-report.md` 数据日期为 2026-12-17（滞后一日），12-18 资产在 dir 20261219/20/21 报告中；因此按数据日期解析 D 时需有界向后探测目录（D..D+7），`?date=20261218` 才可取到 12-18 资产，满足验收 v2 #1；`?date=20261221` 无任何目录报告日期=12-21 → 无当日数据，满足 #2。
+- 数据现状（策略 12-15~12-21 无产出、zkfin 目录 19~21 与报告日期不一致）是数据源问题，不在 W18 修复范围。
+- legacy 探测上界（回探 31 天、向后 7 天）与 5xx 处理为 plan 取值，如组长/主人另有口径列清单停下。
