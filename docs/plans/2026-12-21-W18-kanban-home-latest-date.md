@@ -110,3 +110,12 @@
 
 ### 不在 R1 范围（记录，不阻塞）
 - m2：`npm run build` 会把 `public/` 三个数据 junction 拷贝进 `dist`（约 1.7G、耗时约 71s），`dist` 在 `.gitignore` 未入库未部署；组长 R1 未列入，保留为已知事项，不在本次改动。
+
+### W18-R1 dev完成与交付点（2026-12-22）
+
+- 状态：**W18-R1 dev完成**，待 开发-test 增量复核。
+- 分支/commit：`feat/w18-home-latest-date` @ `c3f8ebb` `fix: W18-R1 375 首页策略卡溢出与最新数据按钮折行 [W18]`（2 files changed，+40：`StrategyCard.vue` +27、`DailyDashboard.vue` +13，均 scoped CSS）；已 push `origin/feat/w18-home-latest-date`（与远端同步，禁 force；未合 main、未 push main、未部署）。
+- 修复：`StrategyCard .mini-row` 在 `≤640px` 改为左列（名称/笔数·胜率可换行）+ 右列盈亏 `nowrap` 完整显示；`.latest-btn` 加 `white-space: nowrap; flex: none`，`.date-tools` 窄屏允许换行并把日期选择器收紧到 150px。
+- 证据（`.work/w18-r1/`）：`before-home-20261214-375.png` 复现 innerWidth 375 / scrollWidth 413、溢出 `strong.negative` right=413、按钮 4 行宽 41.3；`before/after-verify.json`、`before.log`/`after.log`/`dev.log`；修复后 `home-20261214-375` scrollWidth=375 且无 `right>innerWidth` 元素、按钮 lines=1 宽 81.3 高 32、dateTools right=351，A 卡 `new_dolphin / -2.9907` 与 C 卡占位均在；20261218/20261221/20261214 的 1440 与 375、策略看板 20261221 空态、区间统计 12-14 回归全部复测，JS console error 0 / exception 0（网络 404 仍为缺失日/探针既有请求）；截图 `home-20261214-375.png`、`home-20261214-1440.png`、`home-20261218-*.png`、`home-20261221-*.png`、`strategy-*.png`、`strategy-performance-20261214-1440.png`。
+- 门禁：`npm run test:run` 58 文件/516 用例 exit 0（`test-run.log`）、`npm run type-check` exit 0（`type-check.log`）、`npm run build` exit 0（约 1m9s，`build.log`）；未改 docs/plans/wb、未处理 m2；无阻塞。
+- 回执：已回执组长（`msg_7ce7042ed057`），待转 开发-test 增量复核。
