@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import StrategyList from '@/components/strategy/StrategyList.vue'
+import DateStepper from '@/components/common/DateStepper.vue'
 import type { Runtime, StrategySummary } from '@/models/runtime'
 import type { Position } from '@/models/position'
 import type { StrategyPerformance } from '@/models/performance'
@@ -92,6 +93,16 @@ describe('StrategyList', () => {
   it('shows empty state when no summaries', () => {
     const wrapper = mountList([])
 
+    expect(wrapper.text()).toContain('暂无策略数据')
+  })
+
+  it('无数据日期 20261221 仍可手选并触发查询，空态不报错', async () => {
+    const wrapper = mountList([])
+    const stepper = wrapper.findComponent(DateStepper)
+    stepper.vm.$emit('update:modelValue', '20261221')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('date-change')?.[0]).toEqual(['20261221'])
     expect(wrapper.text()).toContain('暂无策略数据')
   })
 })

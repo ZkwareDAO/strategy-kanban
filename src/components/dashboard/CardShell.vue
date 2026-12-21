@@ -8,6 +8,8 @@ defineProps<{
   linkTo?: RouteLocationRaw
   linkText?: string
   updatedAt?: string
+  /** 非空时 ready 且无数据也保留卡片，并在内容区显示该占位文案 */
+  emptyText?: string
 }>()
 
 defineEmits<{ retry: [] }>()
@@ -15,9 +17,9 @@ defineEmits<{ retry: [] }>()
 
 <template>
   <section
-    v-if="card.status !== 'ready' || card.hasData"
+    v-if="card.status !== 'ready' || card.hasData || !!emptyText"
     class="dashboard-card"
-    :class="{ 'is-loading': card.status === 'loading' }"
+    :class="{ 'is-loading': card.status === 'loading', 'is-empty': card.status === 'ready' && !card.hasData }"
   >
     <header class="card-header">
       <div>
@@ -37,6 +39,9 @@ defineEmits<{ retry: [] }>()
     <div v-else-if="card.status === 'error'" class="card-state error-state">
       <span>{{ card.error || '数据读取失败' }}</span>
       <button type="button" @click="$emit('retry')">重试</button>
+    </div>
+    <div v-else-if="emptyText && !card.hasData" class="card-state card-empty">
+      <span>{{ emptyText }}</span>
     </div>
     <div v-else class="card-content">
       <slot />
@@ -108,6 +113,13 @@ defineEmits<{ retry: [] }>()
   border-radius: 7px;
   padding: 6px 16px;
   cursor: pointer;
+}
+
+.card-empty {
+  border: 1px dashed #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 14px;
 }
 
 .skeleton {

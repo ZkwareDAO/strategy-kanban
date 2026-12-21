@@ -8,6 +8,7 @@
       format="YYYY-MM-DD"
       value-format="YYYYMMDD"
       :clearable="false"
+      :disabled-date="isFutureDate"
       @update:model-value="onPick"
     />
     <button
@@ -35,17 +36,30 @@ const emit = defineEmits<{
 // 后一日不可超过今天--未来日期不会有数据，放开只会让用户翻到空页面
 const isNextDisabled = computed(() => isAfterToday(shiftCompactDate(props.modelValue, 1)))
 
+// 日历按月/日展示本地日期，转成紧凑日期后沿用 UTC 今天口径判定未来。
+function isFutureDate(date: Date): boolean {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return isAfterToday(`${year}${month}${day}`)
+}
+
 function step(delta: number): void {
   const next = shiftCompactDate(props.modelValue, delta)
-  if (next) emit('update:modelValue', next)
+  if (!next) return
+  if (delta > 0 && isAfterToday(next)) return
+  emit('update:modelValue', next)
 }
 
 /**
  * el-date-picker 清空时会给出 null。此处已关闭 clearable，
  * 但仍做防御--吞掉空值比让上层拿着 '' 去查一个不存在的日期更安全。
+ * 手选不按 catalog 上限锁定，只拦截未来日期与非法格式。
  */
 function onPick(value: unknown): void {
-  if (typeof value === 'string' && value) emit('update:modelValue', value)
+  if (typeof value !== 'string' || !/^\d{8}$/.test(value)) return
+  if (isAfterToday(value)) return
+  emit('update:modelValue', value)
 }
 </script>
 

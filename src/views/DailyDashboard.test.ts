@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import DailyDashboard from './DailyDashboard.vue'
+import { datasourceConfig } from '@/data/config'
+import { dataRepository } from '@/data'
+import { zkfinRepository } from '@/data/repository/zkfinRepository'
+import type { ZkfinDailyRow } from '@/models/zkfin'
+
+vi.mock('@/services/autoRefresh', () => ({
+  useAutoRefresh: vi.fn(() => ({ resetBaseline: vi.fn() })),
+}))
+
+function asset(overrides: Partial<ZkfinDailyRow> = {}): ZkfinDailyRow {
+  return {
+    date: '2026-12-18',
+    sourceDay: '20261219',
+    totalAssets: 1245841.01,
+    netAssets: 825832.23,
+    totalDebts: 420008.79,
+    totalAssetsChange: null,
+    totalAssetsChangePct: null,
+    netAssetsChange: null,
+    netAssetsChangePct: null,
+    totalDebtsChange: null,
+    totalDebtsChangePct: null,
+    btcValue: null,
+    ethValue: null,
+    filValue: null,
+    usdtValue: null,
+    fiatValue: null,
+    otherValue: null,
+    chaserChange: null,
+    optionsChange: null,
+    riskCount: 0,
+    analysisTriggered: false,
+    updatedAt: '',
+    ...overrides,
+  }
+}
+
+const wrappers: VueWrapper[] = []
+const originalSource = datasourceConfig.data.zkfinSource
+const originalFeature = datasourceConfig.features.zkfin
+
+async function mountPage(path = '/?date=20261218') {
+  const pinia = createPinia()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'Home', component: { template: '<div />' } },
+      { path: '/strategy', name: 'Strategy', component: { template: '<div />' } },
+      { path: '/zkfin', name: 'Zkfin', component: { template: '<div />' } },
+      { path: '/strategy/:strategyName', name: 'PerformanceDetail', component: { template: '<div />' } },
+      { path: '/replay/:strategy/:symbol', name: 'ReplayTokenList', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(path)
+  await router.isReady()
+  const wrapper = mount(DailyDashboard, {
+    global: {
+      plugins: [router, pinia],
+      stubs: { DateStepper: true, EChartPanel: true },
+    },
+  })
+  wrappers.push(wrapper)
+  await flushPromises()
+  await flushPromises()
+  return { wrapper, router }
+}
+
+describe('DailyDashboard 首页最新日期与空态占位', () => {
+  beforeEach(() => {
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    datasourceConfig.features.zkfin = true
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))
+    vi.spyOn(dataRepository, 'getCatalog').mockResolvedValue([
+      { day: '20261214', hasLive: true, hasBacktest: true, updatedAt: '' } as never,
+    ])
+    vi.spyOn(dataRepository, 'getDayManifestStrict').mockResolvedValue([])
+    vi.spyOn(dataRepository, 'getLivePositionsStrict').mockResolvedValue([])
+    vi.spyOn(dataRepository, 'getDayRunsStrict').mockResolvedValue([])
+    vi.spyOn(dataRepository, 'getDiscoveryRunsStrict').mockResolvedValue([])
+    vi.spyOn(zkfinRepository, 'getLatestAvailableDataDay').mockResolvedValue('20261218')
+    vi.spyOn(zkfinRepository, 'getAssetForDataDate').mockImplementation(async (day: string) => {
+      if (day === '20261218') return asset()
+      if (day === '20261214') {
+        return asset({
+          date: '2026-12-14',
+          sourceDay: '20261214',
+          totalAssets: 1283454.82,
+          netAssets: 860156.26,
+          totalDebts: 423298.56,
+        })
+      }
+      return null
+    })
+    vi.spyOn(zkfinRepository, 'getAssetRange').mockResolvedValue([])
+    vi.spyOn(zkfinRepository, 'getRiskWarnings').mockResolvedValue([])
+    vi.spyOn(zkfinRepository, 'getPortfolios').mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    datasourceConfig.data.zkfinSource = originalSource
+    datasourceConfig.features.zkfin = originalFeature
+  })
+
+  it('?date=20261218 显示 D 卡 12-18 资产，A/B/C 三卡显示「当日无数据」占位', async () => {
+    const { wrapper } = await mountPage('/?date=20261218')
+    expect(wrapper.find('.whole-empty').exists()).toBe(false)
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(4)
+    expect(wrapper.findAll('.card-empty')).toHaveLength(3)
+    expect(wrapper.findAll('.card-empty').every((node) => node.text() === '当日无数据')).toBe(true)
+    expect(wrapper.text()).toContain('1,245,841.01')
+    expect(wrapper.text()).toContain('825,832.23')
+    expect(wrapper.text()).toContain('A · 策略每日收益')
+    expect(wrapper.text()).toContain('D · 当日 zkfin')
+  })
+
+  it('?date=20261221 不展示 12-18 资产，保留整页空态与最近有数据日期提示', async () => {
+    const { wrapper } = await mountPage('/?date=20261221')
+    expect(wrapper.find('.whole-empty').exists()).toBe(true)
+    expect(wrapper.text()).toContain('该日暂无数据')
+    expect(wrapper.find('.latest-hint').text()).toContain('2026-12-18')
+    expect(wrapper.text()).not.toContain('1,245,841')
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(0)
+  })
+
+  it('无 query 默认取最新可用日 20261218（今天无数据）', async () => {
+    const { wrapper, router } = await mountPage('/')
+    expect(router.currentRoute.value.query.date).toBe('20261218')
+    expect(wrapper.text()).toContain('1,245,841.01')
+    expect(wrapper.findAll('.card-empty')).toHaveLength(3)
+  })
+
+  it('无 query 且今天有数据时默认今天', async () => {
+    vi.spyOn(zkfinRepository, 'getLatestAvailableDataDay').mockResolvedValue('20261221')
+    vi.spyOn(zkfinRepository, 'getAssetForDataDate').mockImplementation(async (day: string) =>
+      day === '20261221' ? asset({ date: '2026-12-21', sourceDay: '20261221' }) : null)
+    const { router } = await mountPage('/')
+    expect(router.currentRoute.value.query.date).toBe('20261221')
+  })
+
+  it('legacy 显示「最新数据」按钮，点击切到 20261218 并展示 zkfin', async () => {
+    const { wrapper, router } = await mountPage('/?date=20261221')
+    const button = wrapper.get('.latest-btn')
+    expect(button.attributes('disabled')).toBeUndefined()
+    await button.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(router.currentRoute.value.query.date).toBe('20261218')
+    expect(wrapper.text()).toContain('1,245,841.01')
+    expect(wrapper.find('.whole-empty').exists()).toBe(false)
+  })
+})

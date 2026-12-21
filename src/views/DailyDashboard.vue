@@ -11,12 +11,12 @@ import {
   loadHomeCard,
   loadHomeDashboard,
   probeHomeCatalogs,
+  resolveHomeDefaultDate,
   type HomeDashboardCards,
 } from '@/services/dailyDashboard'
 import { dataRepository } from '@/data'
 import { datasourceConfig } from '@/data/config'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
-import { preferredCompactDate } from '@/utils/compactDate'
 import { useAppStore } from '@/stores/app'
 import { notifyDomainChange, refreshBus } from '@/services/refreshBus'
 import { useAutoRefresh } from '@/services/autoRefresh'
@@ -47,6 +47,13 @@ const allEmpty = computed(() => {
 const showLatestHint = computed(() =>
   allEmpty.value && !!latestAvailable.value && latestAvailable.value !== selectedDate.value,
 )
+
+// 四类全无时走整页空态，不再重复渲染占位卡；其余情况无数据卡显示占位。
+const cardEmptyText = computed(() => (allEmpty.value ? undefined : '当日无数据'))
+
+const latestAvailableIso = computed(() => latestAvailable.value
+  ? `${latestAvailable.value.slice(0, 4)}-${latestAvailable.value.slice(4, 6)}-${latestAvailable.value.slice(6, 8)}`
+  : '')
 
 function validDate(value: unknown): string {
   return typeof value === 'string' && /^\d{8}$/.test(value) ? value : ''
@@ -114,19 +121,14 @@ const autoRefresh = useAutoRefresh('home', (signal) =>
 })
 
 onMounted(async () => {
-  if (datasourceConfig.data.zkfinSource !== 'legacy-markdown') {
-    latestAvailable.value = await getLatestHomeDay()
-  }
-  // legacy zkfin 不提供最新日索引，不从策略目录猜测 zkfin 日期。
-  const zkfinLatest = datasourceConfig.data.zkfinSource === 'legacy-markdown'
-    ? ''
-    : latestAvailable.value
-  const date = preferredCompactDate(
-    route.query.date,
-    appStore.date,
-    zkfinLatest,
-    todayCompact(),
-  )
+  const today = todayCompact()
+  latestAvailable.value = await getLatestHomeDay()
+  const date = resolveHomeDefaultDate({
+    queryDate: route.query.date,
+    todayHasData: latestAvailable.value === today,
+    latestAvailable: latestAvailable.value,
+    today,
+  })
   selectedDate.value = date
   appStore.setDate(date)
   if (datasourceConfig.data.zkfinSource === 'legacy-markdown') autoRefresh.resetBaseline()
@@ -147,10 +149,10 @@ onMounted(async () => {
       </div>
       <div class="date-tools">
         <button
-          v-if="datasourceConfig.data.zkfinSource !== 'legacy-markdown'"
           class="latest-btn"
           type="button"
           :disabled="!latestAvailable"
+          :title="latestAvailableIso ? `切换到最新可用日 ${latestAvailableIso}` : '暂无最新可用日'"
           @click="goLatest"
         >
           最新数据
@@ -167,10 +169,10 @@ onMounted(async () => {
     </div>
 
     <section class="card-grid" aria-label="当日数据卡片">
-      <StrategyCard :card="cards.strategy" :day="selectedDate" @retry="retry('strategy')" />
-      <ReplayCard :card="cards.replay" :day="selectedDate" @retry="retry('replay')" />
-      <DiscoveryCard :card="cards.discovery" :day="selectedDate" @retry="retry('discovery')" />
-      <ZkfinCard :card="cards.zkfin" :day="selectedDate" @retry="retry('zkfin')" />
+      <StrategyCard :card="cards.strategy" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('strategy')" />
+      <ReplayCard :card="cards.replay" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('replay')" />
+      <DiscoveryCard :card="cards.discovery" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('discovery')" />
+      <ZkfinCard :card="cards.zkfin" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('zkfin')" />
     </section>
 
     <section v-if="allEmpty" class="whole-empty">

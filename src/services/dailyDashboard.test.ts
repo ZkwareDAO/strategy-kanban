@@ -4,12 +4,14 @@ import type { BacktestRunRow } from '@/models/dataset'
 import type { ZkfinDailyRow } from '@/models/zkfin'
 import { datasourceConfig } from '@/data/config'
 import {
+  getLatestHomeDay,
   loadDiscoveryCard,
   loadHomeDashboard,
   loadReplayCard,
   loadStrategyCard,
   loadZkfinCard,
   probeHomeCatalogs,
+  resolveHomeDefaultDate,
   type DashboardDependencies,
 } from './dailyDashboard'
 import { dataRepository } from '@/data'
@@ -296,7 +298,7 @@ describe('首页卡片聚合', () => {
         netAssetsChangePct: null,
       })
       const current = daily({
-        date: '2026-12-17',
+        date: '2026-12-18',
         sourceDay: '20261218',
         totalAssets: 1200000,
         netAssets: 800000,
@@ -322,7 +324,7 @@ describe('首页卡片聚合', () => {
       const getZkfinPortfolios = vi.fn(async (day: string) => portfoliosByDay[day] ?? [])
       // getAssetReport 返回原始 asset 行（无日变动），由区间点补齐。
       const rawAsset = daily({
-        date: '2026-12-17',
+        date: '2026-12-18',
         sourceDay: '20261218',
         totalAssets: 1200000,
         netAssets: 800000,
@@ -381,5 +383,121 @@ describe('首页卡片聚合', () => {
     expect(cards.replay.hasData).toBe(true)
     expect(cards.discovery.status).toBe('ready')
     expect(cards.zkfin.status).toBe('ready')
+  })
+})
+
+describe('legacy 数据日期口径与首页最新可用日', () => {
+  it('resolveHomeDefaultDate：有 query 用 query，否则今天有数据优先今天，再最新可用日，最后今天', () => {
+    expect(resolveHomeDefaultDate({
+      queryDate: '20261214', todayHasData: true, latestAvailable: '20261218', today: '20261221',
+    })).toBe('20261214')
+    expect(resolveHomeDefaultDate({
+      queryDate: '', todayHasData: true, latestAvailable: '20261218', today: '20261221',
+    })).toBe('20261221')
+    expect(resolveHomeDefaultDate({
+      queryDate: 'bad', todayHasData: false, latestAvailable: '20261218', today: '20261221',
+    })).toBe('20261218')
+    expect(resolveHomeDefaultDate({
+      queryDate: undefined, todayHasData: false, latestAvailable: '', today: '20261221',
+    })).toBe('20261221')
+  })
+
+  it('legacy 最新可用日取 max(策略 catalog, zkfin 最新数据日)', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))
+    try {
+      const latest = await getLatestHomeDay(deps({
+        getStrategyCatalog: async () => [{ day: '20261214', hasLive: true } as never],
+        getZkfinLatestDay: vi.fn(async () => '20261218'),
+      }))
+      expect(latest).toBe('20261218')
+
+      const strategyNewer = await getLatestHomeDay(deps({
+        getStrategyCatalog: async () => [{ day: '20261220', hasLive: true } as never],
+        getZkfinLatestDay: vi.fn(async () => '20261218'),
+      }))
+      expect(strategyNewer).toBe('20261220')
+
+      const zkfinOnly = await getLatestHomeDay(deps({
+        getStrategyCatalog: async () => [],
+        getZkfinLatestDay: vi.fn(async () => '20261218'),
+      }))
+      expect(zkfinOnly).toBe('20261218')
+
+      const none = await getLatestHomeDay(deps({
+        getStrategyCatalog: async () => [],
+        getZkfinLatestDay: vi.fn(async () => ''),
+      }))
+      expect(none).toBe('')
+    } finally {
+      vi.useRealTimers()
+      datasourceConfig.data.zkfinSource = original
+    }
+  })
+
+  it('normalized 最新可用日仍合并 zkfin catalog，不走 legacy 探测', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'normalized'
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))
+    try {
+      const getZkfinLatestDay = vi.fn(async () => '20261201')
+      const latest = await getLatestHomeDay(deps({
+        getStrategyCatalog: async () => [{ day: '20261214', hasLive: true } as never],
+        getZkfinCatalog: async () => [{ day: '20261218' }],
+        getZkfinLatestDay,
+      }))
+      expect(latest).toBe('20261218')
+      expect(getZkfinLatestDay).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      datasourceConfig.data.zkfinSource = original
+    }
+  })
+
+  it('legacy D 卡优先按数据日期取资产：12-21 无当日数据不展示 12-18 资产', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    try {
+      const stale = daily({ date: '2026-12-18', totalAssets: 1245841, netAssets: 825832 })
+      const legacyAsset = vi.fn(async () => stale)
+      const assetForDate = vi.fn(async (day: string) =>
+        day === '20261218' ? daily({ date: '2026-12-18', sourceDay: '20261219', netAssets: 825832 }) : null)
+      const dependencies = deps({
+        getZkfinAsset: legacyAsset,
+        getZkfinAssetForDate: assetForDate,
+        getZkfinRange: async () => [],
+        getZkfinRisks: async () => [],
+        getZkfinPortfolios: async () => [],
+      })
+
+      const day21 = await loadZkfinCard('20261221', dependencies)
+      expect(day21).toEqual({ status: 'ready', hasData: false, data: null })
+      expect(legacyAsset).not.toHaveBeenCalled()
+
+      const day18 = await loadZkfinCard('20261218', dependencies)
+      expect(day18.hasData).toBe(true)
+      expect(day18.data?.date).toBe('2026-12-18')
+      expect(day18.data?.netAssets).toBe(825832)
+      expect(assetForDate).toHaveBeenCalledWith('20261218')
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+    }
+  })
+
+  it('legacy 依赖返回的资产日期与所选日不符时按无数据处理', async () => {
+    const original = datasourceConfig.data.zkfinSource
+    datasourceConfig.data.zkfinSource = 'legacy-markdown'
+    try {
+      const mismatched = daily({ date: '2026-12-18', totalAssets: 1245841, netAssets: 825832 })
+      const card = await loadZkfinCard('20261221', deps({
+        getZkfinAssetForDate: async () => mismatched,
+      }))
+      expect(card).toEqual({ status: 'ready', hasData: false, data: null })
+    } finally {
+      datasourceConfig.data.zkfinSource = original
+    }
   })
 })

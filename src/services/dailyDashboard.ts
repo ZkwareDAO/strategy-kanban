@@ -26,6 +26,10 @@ export interface DashboardDependencies {
   getZkfinDaily(): Promise<ZkfinDailyRow[]>
   /** legacy 当日 asset-report；未注入时回退 daily_summary */
   getZkfinAsset?(day: string): Promise<ZkfinDailyRow | null>
+  /** legacy 按数据日期取当日资产：仅报告日期 == 所选日才算当日数据 */
+  getZkfinAssetForDate?(day: string): Promise<ZkfinDailyRow | null>
+  /** legacy zkfin 最新资产数据日（YYYYMMDD） */
+  getZkfinLatestDay?(): Promise<string>
   /** legacy 按所选日期向前读取必要趋势区间 */
   getZkfinRange?(day: string, days: 7 | 30 | 90): Promise<ZkfinDailyRow[]>
   /** legacy 组合持仓；用于由两期数据计算组合异动 */
@@ -50,6 +54,8 @@ export const defaultDashboardDependencies: DashboardDependencies = {
   getZkfinDaily: () => zkfinRepository.getDailySummaries(),
   // D 卡只展示核心三项，不依赖 total-assets 币种文件，避免其故障拖垮整张卡。
   getZkfinAsset: (day) => zkfinRepository.getAssetReport(day, { withCurrency: false }),
+  getZkfinAssetForDate: (day) => zkfinRepository.getAssetForDataDate(day),
+  getZkfinLatestDay: () => zkfinRepository.getLatestAvailableDataDay(),
   getZkfinRange: (day, days) => zkfinRepository.getAssetRange(day, days),
   getZkfinPortfolios: (day) => zkfinRepository.getPortfolios(day),
   getZkfinSummary: (day) => zkfinRepository.getSummary(day),
@@ -245,17 +251,26 @@ export async function loadZkfinCard(
   const isoDay = /^\d{8}$/.test(day) ? compactToIso(day) : day
   const legacy = datasourceConfig.data.zkfinSource === 'legacy-markdown'
   const all = legacy ? [] : await deps.getZkfinDaily()
-  const row = legacy && deps.getZkfinAsset
-    ? await deps.getZkfinAsset(day)
-    : all.find((item) => item.date === isoDay) ?? null
+  let row: ZkfinDailyRow | null
+  if (legacy) {
+    // 新依赖按数据日期取资产；旧依赖仅供未迁移测试注入，生产走 getZkfinAssetForDate。
+    const fetchAsset = deps.getZkfinAssetForDate ?? deps.getZkfinAsset
+    row = fetchAsset ? await fetchAsset(day) : null
+    // 报告数据日期必须等于所选日；不一致视为当日无数据，不能拿旧资产冒充。
+    if (row && row.date.replace(/-/g, '') !== day.replace(/-/g, '')) row = null
+  } else {
+    row = all.find((item) => item.date === isoDay) ?? null
+  }
   if (!row || [row.totalAssets, row.netAssets, row.totalDebts].every((value) => value === null)) {
     return ready<ZkfinCardData>(null, false)
   }
+  // legacy 资产可能由更晚目录承载（dir 19 报告 12-18），后续趋势/风险/持仓按承载目录读。
+  const effectiveDay = legacy ? (row.sourceDay ?? day) : day
   const [summaryResult, analysisResult, risksResult, rangeResult] = await Promise.allSettled([
-    deps.getZkfinSummary(day),
-    deps.getZkfinAnalysis(day),
-    deps.getZkfinRisks(day),
-    legacy && deps.getZkfinRange ? deps.getZkfinRange(day, 30) : Promise.resolve([]),
+    deps.getZkfinSummary(effectiveDay),
+    deps.getZkfinAnalysis(effectiveDay),
+    deps.getZkfinRisks(effectiveDay),
+    legacy && deps.getZkfinRange ? deps.getZkfinRange(effectiveDay, 30) : Promise.resolve([]),
   ])
   const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null
   const analysis = analysisResult.status === 'fulfilled' ? analysisResult.value : null
@@ -283,7 +298,7 @@ export async function loadZkfinCard(
     if (previousPoint) {
       const previousDay = previousPoint.sourceDay ?? isoToCompact(previousPoint.date)
       const [currentPortfolios, previousPortfolios] = await Promise.allSettled([
-        deps.getZkfinPortfolios(day),
+        deps.getZkfinPortfolios(effectiveDay),
         deps.getZkfinPortfolios(previousDay),
       ])
       if (currentPortfolios.status === 'fulfilled' && previousPortfolios.status === 'fulfilled') {
@@ -442,22 +457,48 @@ export async function probeHomeCatalogs(
   }
 }
 
+export interface HomeDefaultDateInput {
+  queryDate?: unknown
+  todayHasData: boolean
+  latestAvailable?: string
+  today: string
+}
+
+/**
+ * 首页默认日期：URL query 优先；无 query 时今天有数据用今天，否则最新可用日，再无则今天。
+ */
+export function resolveHomeDefaultDate(input: HomeDefaultDateInput): string {
+  const query = typeof input.queryDate === 'string' && /^\d{8}$/.test(input.queryDate)
+    ? input.queryDate
+    : ''
+  if (query) return query
+  if (input.todayHasData && /^\d{8}$/.test(input.today)) return input.today
+  if (typeof input.latestAvailable === 'string' && /^\d{8}$/.test(input.latestAvailable)) {
+    return input.latestAvailable
+  }
+  return input.today
+}
+
 export async function getLatestHomeDay(
   deps = defaultDashboardDependencies,
 ): Promise<string> {
+  const legacy = datasourceConfig.data.zkfinSource === 'legacy-markdown'
+  const zkfinPromise: Promise<string[]> = !datasourceConfig.features.zkfin
+    ? Promise.resolve([])
+    : legacy
+      ? (deps.getZkfinLatestDay
+        ? deps.getZkfinLatestDay().then((day) => (day ? [day] : []))
+        : Promise.resolve([]))
+      : deps.getZkfinCatalog().then((rows) => rows.map((row) => row.day))
   const [strategyResult, zkfinResult] = await Promise.allSettled([
     deps.getStrategyCatalog(),
-    datasourceConfig.features.zkfin && datasourceConfig.data.zkfinSource === 'normalized'
-      ? deps.getZkfinCatalog()
-      : Promise.resolve([]),
+    zkfinPromise,
   ])
   const days = [
     ...(strategyResult.status === 'fulfilled'
       ? strategyResult.value.map((row) => row.day)
       : []),
-    ...(zkfinResult.status === 'fulfilled'
-      ? zkfinResult.value.map((row) => row.day)
-      : []),
+    ...(zkfinResult.status === 'fulfilled' ? zkfinResult.value : []),
   ].filter((day) => /^\d{8}$/.test(day))
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '')
   return days.filter((day) => day <= today).sort().at(-1) ?? ''

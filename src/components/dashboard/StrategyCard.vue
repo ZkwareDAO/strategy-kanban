@@ -6,7 +6,7 @@ import type { DashboardCard, StrategyCardData } from '@/services/dailyDashboard'
 import { compactToIsoDate, formatPnl, formatPct, trendClass } from '@/utils/numberFormat'
 import { formatStrategyName } from '@/utils/display'
 
-const props = defineProps<{ card: DashboardCard<StrategyCardData>; day: string }>()
+const props = defineProps<{ card: DashboardCard<StrategyCardData>; day: string; emptyText?: string }>()
 defineEmits<{ retry: [] }>()
 
 const metrics = computed(() => {
@@ -32,6 +32,7 @@ const detailQuery = computed(() => ({
     :card="card"
     :link-to="{ path: '/strategy', query: { tab: 'live', ...detailQuery } }"
     link-text="查看每日收益"
+    :empty-text="emptyText"
     @retry="$emit('retry')"
   >
     <MetricStrip :metrics="metrics" />

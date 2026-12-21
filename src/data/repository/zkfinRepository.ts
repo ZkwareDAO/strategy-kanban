@@ -97,6 +97,16 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** legacy 相邻基期缺文件时，最多再向前回探的天数。 */
 const LEGACY_BASE_BACKFILL_DAYS = 7
 
+/** legacy 无日期索引：从今天起向前最多回探的天数，覆盖一个月内产出延迟。 */
+export const MAX_LEGACY_LOOKBACK_DAYS = 31
+
+/** legacy 报告数据日期可滞后于目录日：按数据日期取资产时最多向后探测的天数。 */
+export const LEGACY_DATA_LOOKAHEAD_DAYS = 7
+
+function todayCompact(): string {
+  return new Date().toISOString().slice(0, 10).replace(/-/g, '')
+}
+
 interface LegacyAssetPending {
   controller: AbortController
   promise: Promise<ZkfinDailyRow | null>
@@ -165,6 +175,65 @@ export class ZkfinDataRepository {
 
   private legacyDayFile(day: string, name: string): string {
     return `portfolios/${monthOf(day)}/${day}/${name}`
+  }
+
+  /**
+   * legacy 最新资产数据日：从今天起向前有界探测 asset-report，取报告内数据日期。
+   * 目录名只是同步日，可能晚于或早于报告数据日期，一律以报告内 Date 为准。
+   */
+  async getLatestAvailableDataDay(
+    today = todayCompact(),
+    maxLookbackDays = MAX_LEGACY_LOOKBACK_DAYS,
+  ): Promise<string> {
+    if (!this.legacy || !/^\d{8}$/.test(today)) return ''
+    let cursor = today
+    for (let step = 0; step < maxLookbackDays && cursor; step += 1) {
+      let asset: ZkfinDailyRow | null = null
+      try {
+        asset = await this.readLegacyAssetReport(cursor)
+      } catch {
+        // 5xx/网络错误不当作命中，跳过该日继续有界探测
+        asset = null
+      }
+      if (asset?.date) {
+        const compact = compactFromIso(asset.date)
+        if (/^\d{8}$/.test(compact) && compact <= today) return compact
+      }
+      cursor = shiftCompactDate(cursor, -1)
+    }
+    return ''
+  }
+
+  /**
+   * legacy 按数据日期取当日资产：仅当某目录报告内数据日期 == 所选日才算命中。
+   * 目录日可滞后（如 12-18 资产在 dir 20261219），故从 D 向后有界探测 D..D+7，
+   * 遇到 404 即停；报告日期不符（如 dir 20261221 仍是 12-18）返回 null。
+   */
+  async getAssetForDataDate(
+    day: string,
+    options: { today?: string; signal?: AbortSignal } = {},
+  ): Promise<ZkfinDailyRow | null> {
+    if (!/^\d{8}$/.test(day)) return null
+    if (!this.legacy) {
+      const rows = await this.getDailySummaries()
+      return rows.find((row) => row.date === isoFromCompact(day)) ?? null
+    }
+    const { signal } = options
+    if (signal?.aborted) throw abortError()
+    const today = options.today ?? todayCompact()
+    const lookaheadBound = shiftCompactDate(day, LEGACY_DATA_LOOKAHEAD_DAYS)
+    const tomorrow = /^\d{8}$/.test(today) ? shiftCompactDate(today, 1) : lookaheadBound
+    const limit = lookaheadBound < tomorrow ? lookaheadBound : tomorrow
+    let cursor = day
+    for (let step = 0; step <= LEGACY_DATA_LOOKAHEAD_DAYS && cursor && cursor <= limit; step += 1) {
+      if (signal?.aborted) throw abortError()
+      const asset = await this.readLegacyAssetReport(cursor, signal)
+      // 到 404 停：目录缺失说明数据尚未同步到更晚日期，无需继续向后扫
+      if (!asset) break
+      if (asset.date === isoFromCompact(day)) return asset
+      cursor = shiftCompactDate(cursor, 1)
+    }
+    return null
   }
 
   private legacyDebtUrls(day: string): string[] {

@@ -32,4 +32,39 @@ describe('首页卡片状态', () => {
     })
     expect(wrapper.find('.dashboard-card').exists()).toBe(false)
   })
+
+  it('传 emptyText 时 ready 无数据渲染占位卡并保留标题与链接', () => {
+    const wrapper = mount(CardShell, {
+      props: {
+        title: 'A · 策略每日收益',
+        card: card('ready', false),
+        emptyText: '当日无数据',
+        linkTo: '/strategy',
+        linkText: '查看每日收益',
+      },
+      slots: { default: '<div class="should-not-render">内容</div>' },
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
+    expect(wrapper.find('.dashboard-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('A · 策略每日收益')
+    expect(wrapper.text()).toContain('查看每日收益')
+    expect(wrapper.find('.card-empty').text()).toBe('当日无数据')
+    expect(wrapper.find('.should-not-render').exists()).toBe(false)
+  })
+
+  it('传 emptyText 时 loading/error 仍优先显示骨架与错误', () => {
+    const loading = mount(CardShell, {
+      props: { title: 'A', card: card('loading'), emptyText: '当日无数据' },
+      global: { stubs: { RouterLink: true } },
+    })
+    expect(loading.find('.skeleton').exists()).toBe(true)
+    expect(loading.find('.card-empty').exists()).toBe(false)
+
+    const failed = mount(CardShell, {
+      props: { title: 'A', card: card('error'), emptyText: '当日无数据' },
+      global: { stubs: { RouterLink: true } },
+    })
+    expect(failed.text()).toContain('读取失败')
+    expect(failed.find('.card-empty').exists()).toBe(false)
+  })
 })
