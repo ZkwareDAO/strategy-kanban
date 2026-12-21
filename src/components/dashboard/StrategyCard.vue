@@ -77,4 +77,31 @@ const detailQuery = computed(() => ({
 .positive { color: #dc2626; }
 .negative { color: #059669; }
 .muted { color: #94a3b8; font-size: 13px; padding: 8px 4px; }
+
+/* 窄屏三列最小宽 362px 超出 375 卡片内容区，改为左列信息换行 + 右列盈亏完整展示。 */
+@media (max-width: 640px) {
+  .mini-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+    column-gap: 12px;
+  }
+  .strategy-name {
+    grid-column: 1;
+    grid-row: 1;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .mini-row > span {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .mini-row > strong {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    white-space: nowrap;
+  }
+}
 </style>

@@ -220,6 +220,7 @@ h1 {
 .date-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -230,6 +231,8 @@ h1 {
   border-radius: 7px;
   background: white;
   color: #475569;
+  flex: none;
+  white-space: nowrap;
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -281,5 +284,15 @@ h1 {
 @media (max-width: 1050px) {
   .card-grid { grid-template-columns: 1fr; }
   .page-heading { align-items: flex-start; flex-direction: column; }
+}
+
+@media (max-width: 640px) {
+  .page-heading { gap: 14px; }
+  .date-tools {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .date-tools :deep(.el-date-editor) { width: 150px; }
 }
 </style>
