@@ -85,3 +85,14 @@
 - **数据实测补充**（供复核）：dir 20261218 的 `daily-asset-report.md` 数据日期为 2026-12-17（滞后一日），12-18 资产在 dir 20261219/20/21 报告中；因此按数据日期解析 D 时需有界向后探测目录（D..D+7），`?date=20261218` 才可取到 12-18 资产，满足验收 v2 #1；`?date=20261221` 无任何目录报告日期=12-21 → 无当日数据，满足 #2。
 - 数据现状（策略 12-15~12-21 无产出、zkfin 目录 19~21 与报告日期不一致）是数据源问题，不在 W18 修复范围。
 - legacy 探测上界（回探 31 天、向后 7 天）与 5xx 处理为 plan 取值，如组长/主人另有口径列清单停下。
+
+## W18 dev完成与交付点（2026-12-22 回写）
+
+- 状态：**dev完成**，待 开发-test 独立复核 → 主人验收。
+- 分支/commit：`feat/w18-home-latest-date` @ `cc84ac6` `feat: W18 首页最新可用日与空态占位卡 [W18]`（16 files changed，746 insertions(+), 45 deletions(-)：`zkfinRepository.ts` +69、`dailyDashboard.ts`、`DailyDashboard.vue`、`CardShell.vue`、`DateStepper.vue` 及四卡与单测 `zkfinDataDate.test.ts`/`dailyDashboard.test.ts`/`DailyDashboard.test.ts`/`CardShell.test.ts`/`DateStepper.test.ts`/`StrategyList.test.ts`）；已 push `origin/feat/w18-home-latest-date`（与本地 0/0 同步，禁 force）；未合 main、未 push main、未部署。
+- 验证证据（`.work/w18/`）：
+  - `npm run test:run`：58 test files / 516 tests 全过 exit 0（`test-run.log`；`red-task1/2/3.log` 记录先红、`green-task1/2/3.log` 先红后绿）；
+  - `npm run type-check` exit 0（`type-check.log`）；`npm run build` exit 0（约 1m11s，`build.log`，仅 chunk 体积提示）；
+  - 真实数据静态服务（`.work/w18/serve.mjs` + `verify.mjs`，headless Chrome）：`?date=20261218` → D 卡 1,245,841.01 / 825,832.23 / 420,008.79 等 + A/B/C 三卡「当日无数据」占位（cardCount 4、emptyCardCount 3、wholeEmpty false）；`?date=20261221` → 整页空态 + 最近有数据日期 2026-12-18，无 12-18 数值（`home-20261221-empty.png`）；无 query 默认 20261218 且「最新数据」按钮切日（`home-default-20261218.png`、`home-click-latest.png`）；`?date=20261214` 回归（`home-20261214.png`，A/B/D 正常、C 卡占位见偏差）；`/strategy?date=20261221` 与手选 20261221 空态（`strategy-20261221.png`、`strategy-manual-20261221.png`）；12-14 区间统计回归（`strategy-performance-20261214.png`）；TokenDetailV2 20261221 空态（`token-detail-v2-20261221.png`）；console error 0 / exception 0（网络 404 均为缺失日/探针缺文件预期请求）；1440 与 375px 无横向溢出（`browser-verify.json`、`browser-summary.jsonl`、`home-20261218-375.png`、`strategy-20261214-375.png`）；截图含 `zkfin-20261218.png`。
+- 偏差与说明：真实源 20261214 的 C 卡无 discovery 数据（`discovery/runs.csv` 最新 20260820、当日 `backtest_runs.csv` 无 discovery 行），按规格显示「当日无数据」占位（原 W10 为整卡消失），A/B/D 卡数据正常——属数据源现状，验收单 #5「20261214 四卡正常」请组长/主人按此口径核验；`dailyDashboard.test.ts` 一处旧 fixture 日期改为 12-18 以匹配规格 v2；CRG 已 update（不提交 `.code-review-graph/`）。
+- 回执：已回执组长（`msg_60d7bab88fac`），待组长发起 开发-test 独立复核。
