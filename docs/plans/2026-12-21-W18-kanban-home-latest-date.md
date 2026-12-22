@@ -157,3 +157,10 @@
 - 实现：移除 CardShell/子卡 `emptyText` 占位逻辑，恢复 `ready && !hasData` 整卡不渲染；DailyDashboard 按可见卡数套 `card-grid--one`（单卡铺满）/`card-grid--odd`（3 卡末卡跨两列）；0 卡不渲染卡片区、保留整页空态与最近有数据日期提示；数据日期/默认日期/最新数据/手选日期/R1 375 修复均不变。
 - 证据（`.work/w18-r2/`）：先红 6 个 DailyDashboard 用例（`red-tests.log`）→ 后绿 12/12（`green-tests.log`）；`npm run test:run` 58 文件/516 用例 exit 0（`test-run.log`）、`type-check` exit 0、`build` exit 0（约 1m14s，`build.log`）；headless Chrome（`after-verify.json`、`verify.log`、`measure.mjs`）：`?date=20261218` 仅 D 卡（1,245,841.01 / 825,832.23 / 420,008.79）A/B/C 不在 DOM、1440/375 单列铺满无占位灰框（`home-20261218-1440/375.png`）；`?date=20261214` A/B/D 可见、C 隐藏，1440 两列 A/B + D 跨列 1392px 无空洞，375 `sw=375` 无 `right>innerWidth`（`home-20261214-1440/375.png`）；`?date=20261221` 整页空态无卡片区（`home-20261221-1440/375.png`）；无 query 默认 20261218 与「最新数据」切日（`home-default-*.png`、`home-click-latest-1440.png`）；策略看板 20261221 空态、区间统计 12-14 回归（2 条策略）；jsErr 0 / exception 0（404 为缺失日/探针既有请求）。
 - 回执：已回执组长（`msg_96f113e9da80`），待转 开发-test 增量复核。
+
+### W18-R2 追加（2026-12-22 主人口径：去掉卡片标题 A/B/C/D 序号）
+
+- 卡片标题改纯标题：`策略每日收益` / `每日回放` / `单日策略发现` / `当日 zkfin`（去掉 `A · `/`B · `/`C · `/`D · ` 前缀）。
+- 同源扫一遍看板内引用这些卡片的文案、alt/aria-label/title、空态或提示文字中的 A/B/C/D 序号一并去掉；`查看每日收益 →`/`查看每日回放 →`/`查看策略发现 →`/`查看 zkfin 看板 →` 只保留功能名。
+- 同步改受影响测试快照/断言；`npm run test:run`、`type-check`、`build` 全过、console 0 error；headless 复核 `?date=20261215` 仅「当日 zkfin」卡标题不带 D、`?date=20261214` 三卡标题不带字母。
+- 只改标题与文案，不动数据日期/布局口径、不动其他文件；commit 带 `[W18]`，同分支追加 push（禁 force、不合 main）；回执组长，开发-test 以最终 commit 为复核对象。
