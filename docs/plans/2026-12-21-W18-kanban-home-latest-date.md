@@ -164,3 +164,10 @@
 - 同源扫一遍看板内引用这些卡片的文案、alt/aria-label/title、空态或提示文字中的 A/B/C/D 序号一并去掉；`查看每日收益 →`/`查看每日回放 →`/`查看策略发现 →`/`查看 zkfin 看板 →` 只保留功能名。
 - 同步改受影响测试快照/断言；`npm run test:run`、`type-check`、`build` 全过、console 0 error；headless 复核 `?date=20261215` 仅「当日 zkfin」卡标题不带 D、`?date=20261214` 三卡标题不带字母。
 - 只改标题与文案，不动数据日期/布局口径、不动其他文件；commit 带 `[W18]`，同分支追加 push（禁 force、不合 main）；回执组长，开发-test 以最终 commit 为复核对象。
+
+#### W18-R2 追加 dev完成与交付点（2026-12-22）
+
+- 分支/commit：`feat/w18-home-latest-date` @ `73f1e6d` `fix: W18-R2 去除卡片标题字母序号 [W18]`（5 files changed，+45/−15：`StrategyCard.vue`、`RunCard.vue`、`ZkfinCard.vue` 三行标题文案 + `CardShell.test.ts`、`DailyDashboard.test.ts`）；已 push origin 同名分支（未合 main、未 push main、未部署）。
+- 文案：标题改 `策略每日收益` / `每日回放` / `单日策略发现` / `当日 zkfin`；同源扫描卡片 aria-label/title/空态与四个「查看…→」链接无 A/B/C/D 残留；链接保持「查看每日收益 →」「查看每日回放 →」「查看策略发现 →」「查看 zkfin 看板 →」。
+- 验证（`.work/w18-r2-add/`）：先红 3 个标题断言→后绿 13/13（`red-tests.log`/`green-tests.log`）；`npm run test:run` 58 文件/517 用例 exit 0（`test-run.log`）、`type-check` exit 0、`build` exit 0（约 1m6s）；headless Chrome（`verify.json`/`verify.log`）：`?date=20261215` 仅「当日 zkfin」卡（1,225,716.83 / 820,704.54 / 405,012.28）无 D、无 `[A-D] ·` 前缀、1440/375 单列、375 sw=375；`?date=20261214` 三卡标题为「策略每日收益」「每日回放」「当日 zkfin」、链接无字母、1440 两列+末卡跨列、375 sw=375；`?date=20261218` 回归仅「当日 zkfin」；jsErr 0 / exception 0（404 为缺失日/探针既有请求）；截图 `home-20261215-{1440,375}.png`、`home-20261214-{1440,375}.png`、`home-20261218-1440.png`。
+- 回执：已回执组长（`msg_98b28c42eedf`）；最终复核对象 `73f1e6d`。
