@@ -13,7 +13,7 @@ const props = defineProps<{
 }>()
 defineEmits<{ retry: [] }>()
 
-const title = computed(() => props.mode === 'replay' ? 'B · 每日回放' : 'C · 单日策略发现')
+const title = computed(() => props.mode === 'replay' ? '每日回放' : '单日策略发现')
 const tab = computed(() => props.mode === 'replay' ? 'replay' : 'discovery')
 const linkText = computed(() => props.mode === 'replay' ? '查看每日回放' : '查看策略发现')
 const metrics = computed(() => {

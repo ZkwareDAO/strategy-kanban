@@ -28,7 +28,7 @@ const detailQuery = computed(() => ({
 
 <template>
   <CardShell
-    title="A · 策略每日收益"
+    title="策略每日收益"
     :card="card"
     :link-to="{ path: '/strategy', query: { tab: 'live', ...detailQuery } }"
     link-text="查看每日收益"

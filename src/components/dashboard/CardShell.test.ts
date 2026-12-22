@@ -39,11 +39,12 @@ describe('首页卡片状态', () => {
 
   it('ready 且有数据时正常渲染卡片内容', () => {
     const wrapper = mount(CardShell, {
-      props: { title: 'A · 策略每日收益', card: card('ready', true) },
+      props: { title: '策略每日收益', card: card('ready', true) },
       slots: { default: '<div class="slot-content">内容</div>' },
       global: { stubs: { RouterLink: true } },
     })
     expect(wrapper.find('.dashboard-card').exists()).toBe(true)
+    expect(wrapper.find('h2').text()).toBe('策略每日收益')
     expect(wrapper.find('.slot-content').exists()).toBe(true)
   })
 })

@@ -51,7 +51,7 @@ const zkfinQuery = computed(() => ({ date: props.day }))
 
 <template>
   <CardShell
-    title="D · 当日 zkfin"
+    title="当日 zkfin"
     :card="card"
     :link-to="{ path: '/zkfin', query: zkfinQuery }"
     link-text="查看 zkfin 看板"

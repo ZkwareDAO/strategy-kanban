@@ -118,6 +118,15 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
           totalDebts: 423298.56,
         })
       }
+      if (day === '20261215') {
+        return asset({
+          date: '2026-12-15',
+          sourceDay: '20261215',
+          totalAssets: 1225716.83,
+          netAssets: 820704.54,
+          totalDebts: 405012.28,
+        })
+      }
       return null
     })
     vi.spyOn(zkfinRepository, 'getAssetRange').mockResolvedValue([])
@@ -133,29 +142,49 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     datasourceConfig.features.zkfin = originalFeature
   })
 
-  it('?date=20261218 仅 D 卡可见，A/B/C 不在 DOM，单卡单列铺满', async () => {
+  it('?date=20261218 仅「当日 zkfin」可见，其余卡不在 DOM，单卡单列铺满', async () => {
     const { wrapper } = await mountPage('/?date=20261218')
     expect(wrapper.find('.whole-empty').exists()).toBe(false)
     expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
     expect(wrapper.findAll('.card-empty')).toHaveLength(0)
     expect(wrapper.text()).toContain('1,245,841.01')
     expect(wrapper.text()).toContain('825,832.23')
-    expect(wrapper.text()).toContain('D · 当日 zkfin')
-    expect(wrapper.text()).not.toContain('A · 策略每日收益')
-    expect(wrapper.text()).not.toContain('B · 每日回放')
-    expect(wrapper.text()).not.toContain('C · 单日策略发现')
+    expect(wrapper.findAll('.dashboard-card h2').map((node) => node.text())).toEqual(['当日 zkfin'])
+    expect(wrapper.findAll('.card-link').map((node) => node.text())).toEqual(['查看 zkfin 看板 →'])
+    expect(wrapper.text()).not.toContain('策略每日收益')
+    expect(wrapper.text()).not.toContain('每日回放')
+    expect(wrapper.text()).not.toContain('单日策略发现')
+    expect(wrapper.text()).not.toMatch(/[A-D]\s*·/)
     expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
     expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--odd')
   })
 
-  it('?date=20261214 A/B/D 可见、C 整卡隐藏，三卡两列且末卡跨列', async () => {
+  it('?date=20261215 仅「当日 zkfin」可见，标题无 D 序号', async () => {
+    const { wrapper } = await mountPage('/?date=20261215')
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
+    expect(wrapper.findAll('.dashboard-card h2').map((node) => node.text())).toEqual(['当日 zkfin'])
+    expect(wrapper.text()).toContain('1,225,716.83')
+    expect(wrapper.text()).not.toContain('D ·')
+    expect(wrapper.text()).not.toMatch(/[A-D]\s*·/)
+    expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
+  })
+
+  it('?date=20261214 三卡为纯标题、单日策略发现整卡隐藏，两列末卡跨列', async () => {
     const { wrapper } = await mountPage('/?date=20261214')
     const cards = wrapper.findAll('.dashboard-card')
     expect(cards).toHaveLength(3)
-    expect(wrapper.text()).toContain('A · 策略每日收益')
-    expect(wrapper.text()).toContain('B · 每日回放')
-    expect(wrapper.text()).toContain('D · 当日 zkfin')
-    expect(wrapper.text()).not.toContain('C · 单日策略发现')
+    expect(wrapper.findAll('.dashboard-card h2').map((node) => node.text())).toEqual([
+      '策略每日收益',
+      '每日回放',
+      '当日 zkfin',
+    ])
+    expect(wrapper.findAll('.card-link').map((node) => node.text())).toEqual([
+      '查看每日收益 →',
+      '查看每日回放 →',
+      '查看 zkfin 看板 →',
+    ])
+    expect(wrapper.text()).not.toContain('单日策略发现')
+    expect(wrapper.text()).not.toMatch(/[A-D]\s*·/)
     expect(wrapper.text()).toContain('1,283,454.82')
     expect(wrapper.findAll('.card-empty')).toHaveLength(0)
     expect(wrapper.find('.card-grid').classes()).toContain('card-grid--odd')
@@ -172,7 +201,7 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     expect(wrapper.find('.card-grid').exists()).toBe(false)
   })
 
-  it('无 query 默认取最新可用日 20261218（今天无数据），仅 D 卡单列', async () => {
+  it('无 query 默认取最新可用日 20261218（今天无数据），仅「当日 zkfin」单列', async () => {
     const { wrapper, router } = await mountPage('/')
     expect(router.currentRoute.value.query.date).toBe('20261218')
     expect(wrapper.text()).toContain('1,245,841.01')
