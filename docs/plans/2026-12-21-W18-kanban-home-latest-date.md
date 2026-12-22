@@ -149,3 +149,11 @@
    - 证据：单卡/三卡组合截图（`home-20261218-*.png`、`home-20261214-*.png`）、空态截图（`home-20261221-*.png`）、布局测量（grid 列数/卡片数/空洞扫描），原始 log。
 3. commit 带 `[W18]`（如 `fix: W18-R2 无数据卡整卡隐藏与自适应排布 [W18]`）；push `origin/feat/w18-home-latest-date`（先 fetch、落后 rebase、禁 force、不合 main、不 push main）；不改 docs/plans（协调者回写）、不改 wb/版本需求；完成后回执组长，转 开发-test 增量复核。
 - 不变项：数据日期口径（报告内 Date + D..D+7）、默认日期/最新数据按钮、策略看板手选日期、R1 的 375 mini-row 与 latest-btn 修复。
+
+### W18-R2 dev完成与交付点（2026-12-22）
+
+- 状态：**W18-R2 dev完成**，待 开发-test 增量复核（验收单 v3 #1/#5 R2 口径）。
+- 分支/commit：`feat/w18-home-latest-date` @ `91117d9` `fix: W18-R2 无数据卡整卡隐藏与自适应排布 [W18]`（9 files changed，+92/−73：`CardShell.vue`、`DailyDashboard.vue`、四子卡/RunCard、`CardShell.test.ts`、`DailyDashboard.test.ts`）；已 push `origin/feat/w18-home-latest-date`（未合 main、未 push main、未部署）。
+- 实现：移除 CardShell/子卡 `emptyText` 占位逻辑，恢复 `ready && !hasData` 整卡不渲染；DailyDashboard 按可见卡数套 `card-grid--one`（单卡铺满）/`card-grid--odd`（3 卡末卡跨两列）；0 卡不渲染卡片区、保留整页空态与最近有数据日期提示；数据日期/默认日期/最新数据/手选日期/R1 375 修复均不变。
+- 证据（`.work/w18-r2/`）：先红 6 个 DailyDashboard 用例（`red-tests.log`）→ 后绿 12/12（`green-tests.log`）；`npm run test:run` 58 文件/516 用例 exit 0（`test-run.log`）、`type-check` exit 0、`build` exit 0（约 1m14s，`build.log`）；headless Chrome（`after-verify.json`、`verify.log`、`measure.mjs`）：`?date=20261218` 仅 D 卡（1,245,841.01 / 825,832.23 / 420,008.79）A/B/C 不在 DOM、1440/375 单列铺满无占位灰框（`home-20261218-1440/375.png`）；`?date=20261214` A/B/D 可见、C 隐藏，1440 两列 A/B + D 跨列 1392px 无空洞，375 `sw=375` 无 `right>innerWidth`（`home-20261214-1440/375.png`）；`?date=20261221` 整页空态无卡片区（`home-20261221-1440/375.png`）；无 query 默认 20261218 与「最新数据」切日（`home-default-*.png`、`home-click-latest-1440.png`）；策略看板 20261221 空态、区间统计 12-14 回归（2 条策略）；jsErr 0 / exception 0（404 为缺失日/探针既有请求）。
+- 回执：已回执组长（`msg_96f113e9da80`），待转 开发-test 增量复核。
