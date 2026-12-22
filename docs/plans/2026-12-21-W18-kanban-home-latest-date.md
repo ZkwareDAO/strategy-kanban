@@ -119,3 +119,33 @@
 - 证据（`.work/w18-r1/`）：`before-home-20261214-375.png` 复现 innerWidth 375 / scrollWidth 413、溢出 `strong.negative` right=413、按钮 4 行宽 41.3；`before/after-verify.json`、`before.log`/`after.log`/`dev.log`；修复后 `home-20261214-375` scrollWidth=375 且无 `right>innerWidth` 元素、按钮 lines=1 宽 81.3 高 32、dateTools right=351，A 卡 `new_dolphin / -2.9907` 与 C 卡占位均在；20261218/20261221/20261214 的 1440 与 375、策略看板 20261221 空态、区间统计 12-14 回归全部复测，JS console error 0 / exception 0（网络 404 仍为缺失日/探针既有请求）；截图 `home-20261214-375.png`、`home-20261214-1440.png`、`home-20261218-*.png`、`home-20261221-*.png`、`strategy-*.png`、`strategy-performance-20261214-1440.png`。
 - 门禁：`npm run test:run` 58 文件/516 用例 exit 0（`test-run.log`）、`npm run type-check` exit 0（`type-check.log`）、`npm run build` exit 0（约 1m9s，`build.log`）；未改 docs/plans/wb、未处理 m2；无阻塞。
 - 回执：已回执组长（`msg_7ce7042ed057`），待转 开发-test 增量复核。
+
+## W18-R2（2026-12-22 主人口径变更：无数据卡整卡隐藏）
+
+> 规格 v2 已于 2026-12-22 更新为 R2 口径（文件中「目标 1」）、验收单 v3 冻结：无数据卡不再显示「当日无数据」占位灰框，改为**整卡隐藏**并让剩余卡自适应；其余口径（数据日期、默认日期/最新数据按钮、手选日期、区间统计回归）不变。原分支 `feat/w18-home-latest-date` 追加 commit，不新开分支/W 号。
+
+### Task 1 组件与首页渲染（先改测试预期，再实现）
+1. `CardShell.vue`：恢复「ready 且无数据 → 整卡不渲染」的原始行为（去掉 W18 的占位渲染与 `emptyText`/`showEmpty` 相关逻辑及传参）；loading/error 行为不变。
+2. `DailyDashboard.vue`：A/B/C/D 仅渲染「非 ready 或无数据」的卡——即 `ready && hasData` 才渲染；ready 且无数据（含 D 卡 zkfin 当日无数据）整卡隐藏；移除四张卡的占位传参。
+3. 自适应布局（不留空洞）：
+   - 可见卡数 = 1 → 单列铺满（`grid-template-columns: 1fr` 或 `grid-column: span 2`），D 卡占满行、不留半边空白；
+   - 可见卡数 = 2 → 两列各一；
+   - 可见卡数 = 3（如 20261214 A/B/D）→ 两列网格 + 最后一张跨两列（或等价无空洞排布），不留空灰位；
+   - 可见卡数 = 0（四类全无）→ 保留整页空态提示（「该日暂无数据」等一行/块，不白屏不报错），卡片区不渲染。
+   - 计算可用 `visibleCardCount`（`cards` 中 ready&&hasData 的数目）；样式类如 `card-grid--one` / `card-grid--odd`（≤1050px 单列断点仍保持 1 列）。
+4. `showLatestHint` 保留：全无数据且 `latestAvailable !== selectedDate` 时提示最近有数据日期并可点击切日（R1 既有行为保留）。
+
+### Task 2 测试与回归
+- 更新/新增单测：`CardShell.test.ts` 恢复「ready 无数据不渲染」断言；`DailyDashboard.test.ts` 改为 `?date=20261218` 仅 D 卡可见、A/B/C 不在 DOM；`?date=20261221` 整页空态且无卡片；`?date=20261214` A/B/D 可见、C 不在 DOM；可见卡数 1/3 时的布局类断言。
+- 不改数据日期/默认日期/最新数据/DateStepper/策略看板逻辑；516 用例不回归（更新后的用例数允许变化，须全绿）。
+
+### Task 3 验证与证据（`.work/w18-r2/`）
+1. `npm run test:run`、`npm run type-check`、`npm run build` 全过（原始输出/exit code）。
+2. 真实数据 headless Chrome（1440 与 375）：
+   - `?date=20261218`：**仅 D 卡可见**（1,245,841.01 / 825,832.23 / 420,008.79），A/B/C 不在 DOM/不可见、无空灰框残影；单卡铺满/无空洞；截图 1440 + 375 各一张；
+   - `?date=20261214`：A/B/D 正常、C 整卡隐藏；三卡排布无空洞；375 无横向溢出（`scrollWidth==375`、无 `right>innerWidth`）；
+   - `?date=20261221`：整页空态提示、无卡片、不报错；
+   - 无 query 默认 20261218 与「最新数据」按钮切日；策略看板 20261221 空态；区间统计 12-14 回归；console 0 error / exception 0（404 为缺失日/探针既有请求）；
+   - 证据：单卡/三卡组合截图（`home-20261218-*.png`、`home-20261214-*.png`）、空态截图（`home-20261221-*.png`）、布局测量（grid 列数/卡片数/空洞扫描），原始 log。
+3. commit 带 `[W18]`（如 `fix: W18-R2 无数据卡整卡隐藏与自适应排布 [W18]`）；push `origin/feat/w18-home-latest-date`（先 fetch、落后 rebase、禁 force、不合 main、不 push main）；不改 docs/plans（协调者回写）、不改 wb/版本需求；完成后回执组长，转 开发-test 增量复核。
+- 不变项：数据日期口径（报告内 Date + D..D+7）、默认日期/最新数据按钮、策略看板手选日期、R1 的 375 mini-row 与 latest-btn 修复。
