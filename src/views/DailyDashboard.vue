@@ -48,8 +48,10 @@ const showLatestHint = computed(() =>
   allEmpty.value && !!latestAvailable.value && latestAvailable.value !== selectedDate.value,
 )
 
-// 四类全无时走整页空态，不再重复渲染占位卡；其余情况无数据卡显示占位。
-const cardEmptyText = computed(() => (allEmpty.value ? undefined : '当日无数据'))
+// 只有 CardShell 实际渲染的卡（非 ready 的骨架/错误或有数据）才占布局位置。
+const visibleCardCount = computed(() =>
+  Object.values(cards.value).filter((card) => card.status !== 'ready' || card.hasData).length,
+)
 
 const latestAvailableIso = computed(() => latestAvailable.value
   ? `${latestAvailable.value.slice(0, 4)}-${latestAvailable.value.slice(4, 6)}-${latestAvailable.value.slice(6, 8)}`
@@ -168,11 +170,16 @@ onMounted(async () => {
       </button>
     </div>
 
-    <section class="card-grid" aria-label="当日数据卡片">
-      <StrategyCard :card="cards.strategy" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('strategy')" />
-      <ReplayCard :card="cards.replay" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('replay')" />
-      <DiscoveryCard :card="cards.discovery" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('discovery')" />
-      <ZkfinCard :card="cards.zkfin" :day="selectedDate" :empty-text="cardEmptyText" @retry="retry('zkfin')" />
+    <section
+      v-if="visibleCardCount > 0"
+      class="card-grid"
+      :class="{ 'card-grid--one': visibleCardCount === 1, 'card-grid--odd': visibleCardCount === 3 }"
+      aria-label="当日数据卡片"
+    >
+      <StrategyCard :card="cards.strategy" :day="selectedDate" @retry="retry('strategy')" />
+      <ReplayCard :card="cards.replay" :day="selectedDate" @retry="retry('replay')" />
+      <DiscoveryCard :card="cards.discovery" :day="selectedDate" @retry="retry('discovery')" />
+      <ZkfinCard :card="cards.zkfin" :day="selectedDate" @retry="retry('zkfin')" />
     </section>
 
     <section v-if="allEmpty" class="whole-empty">
@@ -266,6 +273,9 @@ h1 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
   align-items: stretch;
+
+  &--one { grid-template-columns: minmax(0, 1fr); }
+  &--odd > :last-child { grid-column: 1 / -1; }
 }
 
 .whole-empty {
@@ -283,6 +293,7 @@ h1 {
 
 @media (max-width: 1050px) {
   .card-grid { grid-template-columns: 1fr; }
+  .card-grid--odd > :last-child { grid-column: auto; }
   .page-heading { align-items: flex-start; flex-direction: column; }
 }
 

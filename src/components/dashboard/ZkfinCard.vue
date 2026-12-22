@@ -7,7 +7,7 @@ import EChartPanel from '@/components/charts/EChartPanel.vue'
 import type { DashboardCard, ZkfinCardData } from '@/services/dailyDashboard'
 import { formatAmount, formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
 
-const props = defineProps<{ card: DashboardCard<ZkfinCardData>; day: string; emptyText?: string }>()
+const props = defineProps<{ card: DashboardCard<ZkfinCardData>; day: string }>()
 defineEmits<{ retry: [] }>()
 
 const metrics = computed(() => {
@@ -56,7 +56,6 @@ const zkfinQuery = computed(() => ({ date: props.day }))
     :link-to="{ path: '/zkfin', query: zkfinQuery }"
     link-text="查看 zkfin 看板"
     :updated-at="card.data?.updatedAt || card.data?.summary?.capturedAt"
-    :empty-text="emptyText"
     @retry="$emit('retry')"
   >
     <MetricStrip :metrics="metrics" />

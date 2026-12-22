@@ -7,10 +7,31 @@ import { datasourceConfig } from '@/data/config'
 import { dataRepository } from '@/data'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
 import type { ZkfinDailyRow } from '@/models/zkfin'
+import type { BacktestRunRow } from '@/models/dataset'
 
 vi.mock('@/services/autoRefresh', () => ({
   useAutoRefresh: vi.fn(() => ({ resetBaseline: vi.fn() })),
 }))
+
+function replayRun(overrides: Partial<BacktestRunRow> = {}): BacktestRunRow {
+  return {
+    strategy: 'S1',
+    symbol: 'BTCUSDT',
+    source: 'replay',
+    isLatest: true,
+    signalsProcessed: 2,
+    roe: 0.1,
+    batchId: 'b1',
+    runId: 'r1',
+    runStamp: '20261214T010101',
+    runDay: '20261214',
+    day: '20261214',
+    startDate: '20261201',
+    endDate: '20261214',
+    completedAt: '2026-12-14T01:02:03Z',
+    ...overrides,
+  } as BacktestRunRow
+}
 
 function asset(overrides: Partial<ZkfinDailyRow> = {}): ZkfinDailyRow {
   return {
@@ -70,7 +91,7 @@ async function mountPage(path = '/?date=20261218') {
   return { wrapper, router }
 }
 
-describe('DailyDashboard 首页最新日期与空态占位', () => {
+describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
   beforeEach(() => {
     datasourceConfig.data.zkfinSource = 'legacy-markdown'
     datasourceConfig.features.zkfin = true
@@ -79,9 +100,11 @@ describe('DailyDashboard 首页最新日期与空态占位', () => {
     vi.spyOn(dataRepository, 'getCatalog').mockResolvedValue([
       { day: '20261214', hasLive: true, hasBacktest: true, updatedAt: '' } as never,
     ])
-    vi.spyOn(dataRepository, 'getDayManifestStrict').mockResolvedValue([])
+    vi.spyOn(dataRepository, 'getDayManifestStrict').mockImplementation(async (day: string) =>
+      (day === '20261214' ? [{ strategy: 'S1', hasLive: true } as never] : []))
     vi.spyOn(dataRepository, 'getLivePositionsStrict').mockResolvedValue([])
-    vi.spyOn(dataRepository, 'getDayRunsStrict').mockResolvedValue([])
+    vi.spyOn(dataRepository, 'getDayRunsStrict').mockImplementation(async (day, options) =>
+      (day === '20261214' && options?.source === 'replay' ? [replayRun()] : []))
     vi.spyOn(dataRepository, 'getDiscoveryRunsStrict').mockResolvedValue([])
     vi.spyOn(zkfinRepository, 'getLatestAvailableDataDay').mockResolvedValue('20261218')
     vi.spyOn(zkfinRepository, 'getAssetForDataDate').mockImplementation(async (day: string) => {
@@ -110,40 +133,60 @@ describe('DailyDashboard 首页最新日期与空态占位', () => {
     datasourceConfig.features.zkfin = originalFeature
   })
 
-  it('?date=20261218 显示 D 卡 12-18 资产，A/B/C 三卡显示「当日无数据」占位', async () => {
+  it('?date=20261218 仅 D 卡可见，A/B/C 不在 DOM，单卡单列铺满', async () => {
     const { wrapper } = await mountPage('/?date=20261218')
     expect(wrapper.find('.whole-empty').exists()).toBe(false)
-    expect(wrapper.findAll('.dashboard-card')).toHaveLength(4)
-    expect(wrapper.findAll('.card-empty')).toHaveLength(3)
-    expect(wrapper.findAll('.card-empty').every((node) => node.text() === '当日无数据')).toBe(true)
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
+    expect(wrapper.findAll('.card-empty')).toHaveLength(0)
     expect(wrapper.text()).toContain('1,245,841.01')
     expect(wrapper.text()).toContain('825,832.23')
-    expect(wrapper.text()).toContain('A · 策略每日收益')
     expect(wrapper.text()).toContain('D · 当日 zkfin')
+    expect(wrapper.text()).not.toContain('A · 策略每日收益')
+    expect(wrapper.text()).not.toContain('B · 每日回放')
+    expect(wrapper.text()).not.toContain('C · 单日策略发现')
+    expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
+    expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--odd')
   })
 
-  it('?date=20261221 不展示 12-18 资产，保留整页空态与最近有数据日期提示', async () => {
+  it('?date=20261214 A/B/D 可见、C 整卡隐藏，三卡两列且末卡跨列', async () => {
+    const { wrapper } = await mountPage('/?date=20261214')
+    const cards = wrapper.findAll('.dashboard-card')
+    expect(cards).toHaveLength(3)
+    expect(wrapper.text()).toContain('A · 策略每日收益')
+    expect(wrapper.text()).toContain('B · 每日回放')
+    expect(wrapper.text()).toContain('D · 当日 zkfin')
+    expect(wrapper.text()).not.toContain('C · 单日策略发现')
+    expect(wrapper.text()).toContain('1,283,454.82')
+    expect(wrapper.findAll('.card-empty')).toHaveLength(0)
+    expect(wrapper.find('.card-grid').classes()).toContain('card-grid--odd')
+    expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--one')
+  })
+
+  it('?date=20261221 不展示 12-18 资产，整页空态且卡片区不渲染', async () => {
     const { wrapper } = await mountPage('/?date=20261221')
     expect(wrapper.find('.whole-empty').exists()).toBe(true)
     expect(wrapper.text()).toContain('该日暂无数据')
     expect(wrapper.find('.latest-hint').text()).toContain('2026-12-18')
     expect(wrapper.text()).not.toContain('1,245,841')
     expect(wrapper.findAll('.dashboard-card')).toHaveLength(0)
+    expect(wrapper.find('.card-grid').exists()).toBe(false)
   })
 
-  it('无 query 默认取最新可用日 20261218（今天无数据）', async () => {
+  it('无 query 默认取最新可用日 20261218（今天无数据），仅 D 卡单列', async () => {
     const { wrapper, router } = await mountPage('/')
     expect(router.currentRoute.value.query.date).toBe('20261218')
     expect(wrapper.text()).toContain('1,245,841.01')
-    expect(wrapper.findAll('.card-empty')).toHaveLength(3)
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
+    expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
   })
 
   it('无 query 且今天有数据时默认今天', async () => {
     vi.spyOn(zkfinRepository, 'getLatestAvailableDataDay').mockResolvedValue('20261221')
     vi.spyOn(zkfinRepository, 'getAssetForDataDate').mockImplementation(async (day: string) =>
       day === '20261221' ? asset({ date: '2026-12-21', sourceDay: '20261221' }) : null)
-    const { router } = await mountPage('/')
+    const { wrapper, router } = await mountPage('/')
     expect(router.currentRoute.value.query.date).toBe('20261221')
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
   })
 
   it('legacy 显示「最新数据」按钮，点击切到 20261218 并展示 zkfin', async () => {
@@ -156,5 +199,7 @@ describe('DailyDashboard 首页最新日期与空态占位', () => {
     expect(router.currentRoute.value.query.date).toBe('20261218')
     expect(wrapper.text()).toContain('1,245,841.01')
     expect(wrapper.find('.whole-empty').exists()).toBe(false)
+    expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
+    expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
   })
 })

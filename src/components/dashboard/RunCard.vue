@@ -10,7 +10,6 @@ const props = defineProps<{
   mode: 'replay' | 'discovery'
   card: DashboardCard<ReplayCardData>
   day: string
-  emptyText?: string
 }>()
 defineEmits<{ retry: [] }>()
 
@@ -38,7 +37,6 @@ const metrics = computed(() => {
     :card="card"
     :link-to="{ path: '/strategy', query: { tab, date: day } }"
     :link-text="linkText"
-    :empty-text="emptyText"
     @retry="$emit('retry')"
   >
     <MetricStrip :metrics="metrics" />
