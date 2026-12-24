@@ -242,7 +242,7 @@ function portfolioChange(item: PortfolioGroup): string {
               <span v-if="risk.level" class="risk-level" :class="risk.level">{{ risk.level }}</span>
               <LineBreakText :text="risk.content || risk.id" />
             </summary>
-            <p v-if="risk.rawMarkdown" class="risk-raw"><LineBreakText :text="risk.rawMarkdown" /></p>
+            <p v-if="risk.rawMarkdown && risk.rawMarkdown !== risk.content" class="risk-raw"><LineBreakText :text="risk.rawMarkdown" /></p>
             <p v-if="risk.sourcePart" class="risk-source">来源：{{ risk.sourcePart }}</p>
           </details>
         </details>
