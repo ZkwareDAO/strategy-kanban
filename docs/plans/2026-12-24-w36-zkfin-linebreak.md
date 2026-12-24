@@ -39,3 +39,17 @@
 ## 验收/证据
 
 单测先红后绿日志、全量 test/type-check/build exit code、`git show --stat`、DOM 文本（分行后的风险条目）、截图路径、console 0 error 日志、tar.gz 路径/大小/sha256。协调者核验后归档 r2c（≤4KB）。
+
+## dev完成与交付点（2026-12-24）
+
+- 分支：`fix/w36-zkfin-linebreak`（基于 `75b3043`；不 force、不合 main）。
+- commit：
+  - `19602b4` `test: 补 W36 换行用例 [W36]`（先红，`.work/w36/red-unit.log`）
+  - `a8d1fdc` `fix: zkfin 明细按换行渲染 [W36]`（后绿，`.work/w36/green-unit.log`）
+  - `docs: W36 回写 dev完成 [W36]`（本回写）
+- `git show --stat` 摘要：`19602b4` 3 files +142；`a8d1fdc` 3 files +50/-5（完整见 `.work/w36/git-show-stat.txt`）。
+- 实现：`src/utils/lineBreak.ts` `splitLineBreakLines`（`<br>`/`<br/>`/`<br />`/`</br>` 大小写不敏感 + `\r\n`/`\n`/`\r` 拆行、逐行 trim、去空行）；`src/components/common/LineBreakText.vue` 逐行插值 + 模板自有 `<br>`，无 `v-html`；`AnalysisRiskPortfolio.vue` 5 处自由文本接入（137/169-171/199/242/244）。
+- 验证 exit code：`npm run test:run`=0（60 files / 529 tests，`.work/w36/test-run.log`）；`npm run type-check`=0（`.work/w36/type-check.log`）；`npm run build`=0（`.work/w36/build.log`；`dist/index.html` 在根，dist 无 `frontend-data/kline-data/zkfin-data`、无 `.env`）。
+- CRG：`code-review-graph update`=0（7 files / 38 nodes / 791 edges，`.work/w36/crg-update.log`）。
+- headless Chrome 验证（`.work/w36/verify-run.log`、`verify-*.log`、`dom-*.txt`、`*.png`）：23/23 断言 PASS；zkfin `20261218&tab=analysis` 风险区 11 条：主要资产风险提示 8 行/7 个 `<br>`、top5 资产变动 5 行/4 个 `<br>`、portfolio 净值 12 行/11 个 `<br>`；DOM 无 `<br`/`</br>` 字面与 `&lt;br`，无 img/script 元素；展开 rawMarkdown 同样逐行；首页/策略看板/区间统计正常；JS console error/异常 0、5xx 0、网络失败 0。浏览器 Log 资源 404 共 49 条（缺失的历史/可选数据探测：`/zkfin-data/portfolios/202512/*` 31、`/zkfin-data/debts/*` 2、`/frontend-data/*` 16），属既有探测行为，非本次改动。
+- 产物：`dist` 打包记录见 `.work/w36/package.txt`（`dist-w36-<sha7>.tar.gz`、同名 `.sha256`、一行清单；repo=ZkwareDAO/strategy-kanban、branch、commit、build time）。
