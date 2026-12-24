@@ -55,6 +55,64 @@ describe('zkfin 分析风险组合区', () => {
     expect(wrapper.text()).toContain('DEMO_P')
   })
 
+  it('风险提示内容与原文含换行标签时逐行渲染，无字面标签且脚本仅显示文本', () => {
+    const lineRisks = [
+      {
+        id: 'r3', category: 'asset', level: 'warning',
+        content: '主要资产风险提示：USDT<br/>ETH</br>BTC',
+        rawMarkdown: '明细A<br />明细B<BR>明细C',
+      },
+      {
+        id: 'r4', category: 'asset', level: 'warning',
+        content: '<img src=x onerror=alert(1)><br><script>alert(2)</script>',
+        rawMarkdown: '',
+      },
+    ] as ZkfinRiskWarning[]
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis: null, risks: lineRisks, portfolios: [], previousPortfolios: [], debts: [] },
+    })
+    const text = wrapper.text()
+    expect(text).not.toContain('<br')
+    expect(text).not.toContain('</br')
+    expect(wrapper.html()).not.toContain('&lt;br')
+    const summary = wrapper.findAll('.risk-item summary')
+      .find((item) => item.text().includes('主要资产风险提示'))
+    expect(summary?.findAll('br')).toHaveLength(2)
+    const raw = wrapper.get('.risk-raw')
+    expect(raw.findAll('br')).toHaveLength(2)
+    expect(raw.text()).toBe('明细A明细B明细C')
+    expect(wrapper.findAll('img')).toHaveLength(0)
+    expect(wrapper.findAll('script')).toHaveLength(0)
+    expect(text).toContain('<img src=x onerror=alert(1)>')
+    expect(text).toContain('<script>alert(2)</script>')
+  })
+
+  it('分析总结、回撤说明与风险点文本中的换行按行渲染', () => {
+    const analysis = {
+      date: '2026-12-18', generatedAt: '', detailTriggered: true, detailThreshold: null,
+      summary: {
+        netAssets: null, netAssetsChange: null, chaserChange: null, optionsChange: null, debtsChange: null,
+        text: '总结第一行\n总结第二行',
+      },
+      totals: {},
+      chaser: { market_value_change: '1', drawdown_note: '回撤A</br>回撤B' },
+      options: null,
+      riskPoints: [{ type: 'price', asset: 'ETH', action: 'hold', price: 1, priceDiff: 0.1, text: '风险点A<br />风险点B' }],
+      markdown: '',
+    }
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis, risks: [], portfolios: [], previousPortfolios: [], debts: [] },
+    })
+    expect(wrapper.get('.analysis-summary').findAll('br')).toHaveLength(1)
+    expect(wrapper.get('.warning-copy').findAll('br')).toHaveLength(1)
+    expect(wrapper.get('.analysis-risk-list').findAll('br')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('<br')
+    expect(wrapper.text()).not.toContain('</br')
+    expect(wrapper.text()).toContain('总结第一行')
+    expect(wrapper.text()).toContain('回撤A')
+    expect(wrapper.text()).toContain('风险点A')
+  })
+
   it('组合搜索只保留匹配项，负债币种筛选同步汇总', async () => {
     const wrapper = mount(AnalysisRiskPortfolio, {
       props: { analysis: null, risks: [], portfolios, previousPortfolios: [], debts },
