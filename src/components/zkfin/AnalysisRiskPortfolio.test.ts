@@ -87,6 +87,73 @@ describe('zkfin 分析风险组合区', () => {
     expect(text).toContain('<script>alert(2)</script>')
   })
 
+  it('legacy 风险 content 与 rawMarkdown 相同时只渲染一次并保留换行', () => {
+    const content = '主要资产风险提示：btc今日余额 13.49<br/>eth今日余额 54.56</br>fil今日余额 423127.01'
+    const legacyRisks = [
+      {
+        id: '主要资产风险提示', category: 'asset', level: '',
+        content, rawMarkdown: content, sourcePart: 'part2',
+      },
+    ] as ZkfinRiskWarning[]
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis: null, risks: legacyRisks, portfolios: [], previousPortfolios: [], debts: [] },
+    })
+    const text = wrapper.text()
+    expect(wrapper.findAll('.risk-raw')).toHaveLength(0)
+    expect(text.split('主要资产风险提示').length - 1).toBe(1)
+    expect(text.split('btc今日余额').length - 1).toBe(1)
+    expect(text.split('eth今日余额').length - 1).toBe(1)
+    expect(text).not.toContain('<br')
+    expect(text).not.toContain('</br')
+    expect(wrapper.html()).not.toContain('&lt;br')
+    const summary = wrapper.get('.risk-item summary')
+    expect(summary.findAll('br')).toHaveLength(2)
+    expect(summary.text()).toContain('btc今日余额 13.49')
+  })
+
+  it('normalized 风险 rawMarkdown 与 content 不同时两段各自渲染', () => {
+    const normalizedRisks = [
+      {
+        id: 'r9', category: 'asset', level: 'warning',
+        content: '摘要第一行<br/>摘要第二行',
+        rawMarkdown: '原始第一行</br>原始第二行',
+        sourcePart: '',
+      },
+    ] as ZkfinRiskWarning[]
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis: null, risks: normalizedRisks, portfolios: [], previousPortfolios: [], debts: [] },
+    })
+    const raw = wrapper.get('.risk-raw')
+    expect(raw.findAll('br')).toHaveLength(1)
+    expect(raw.text()).toBe('原始第一行原始第二行')
+    const summary = wrapper.get('.risk-item summary')
+    expect(summary.findAll('br')).toHaveLength(1)
+    expect(summary.text()).toBe('warning摘要第一行摘要第二行')
+  })
+
+  it('20261219 主要资产与 top5 风险条目各只显示一处且无字面 br', () => {
+    const mainContent = 'btc今日余额 13.4909变动-0.0949价格 46902.9600</br> eth今日余额 54.5631变动-0.5133价格 1543.2000</br> fil今日余额 423127.0095变动 0.0000价格 0.4581</br> usdt今日余额 14079.0872变动 0.4288价格 1.0000</br> usdc今日余额 1143.4271变动 0.0000价格 1.0000</br> cny今日余额 177787.0900变动 0.0000价格 0.1351</br> hkd今日余额 823830.3100变动 0.0000价格 0.1282</br> usd今日余额 64998.5200变动 0.0000价格 1.0000</br> '
+    const top5Content = 'usde今日变动 0.2592%</br> btc今日变动-0.6983%</br> eth今日变动-0.9320%</br> aleo今日变动 inf%</br> aicc今日变动 inf%</br> '
+    const risks20261219 = [
+      { id: '主要资产风险提示', category: 'asset', level: '', content: mainContent, rawMarkdown: mainContent, sourcePart: 'part2' },
+      { id: 'top5资产变动风险提示', category: 'asset', level: '', content: top5Content, rawMarkdown: top5Content, sourcePart: 'part2' },
+    ] as ZkfinRiskWarning[]
+    const wrapper = mount(AnalysisRiskPortfolio, {
+      props: { analysis: null, risks: risks20261219, portfolios: [], previousPortfolios: [], debts: [] },
+    })
+    const text = wrapper.text()
+    expect(wrapper.findAll('.risk-item')).toHaveLength(2)
+    expect(wrapper.findAll('.risk-raw')).toHaveLength(0)
+    expect(text.split('btc今日余额').length - 1).toBe(1)
+    expect(text.split('usde今日变动').length - 1).toBe(1)
+    expect(text).not.toContain('<br')
+    expect(text).not.toContain('</br')
+    expect(text).not.toContain('&lt;br')
+    const summaries = wrapper.findAll('.risk-item summary')
+    expect(summaries[0].findAll('br')).toHaveLength(7)
+    expect(summaries[1].findAll('br')).toHaveLength(4)
+  })
+
   it('分析总结、回撤说明与风险点文本中的换行按行渲染', () => {
     const analysis = {
       date: '2026-12-18', generatedAt: '', detailTriggered: true, detailThreshold: null,
