@@ -13,6 +13,7 @@ import {
   type PortfolioGroup,
 } from '@/services/zkfinDashboard'
 import { formatAmount, formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
+import LineBreakText from '@/components/common/LineBreakText.vue'
 
 const props = defineProps<{
   analysis: ZkfinAnalysis | null
@@ -134,7 +135,7 @@ function portfolioChange(item: PortfolioGroup): string {
         <button type="button" @click="$emit('retry')">重试</button>
       </div>
       <template v-else-if="analysis">
-        <p v-if="analysis.summary.text" class="analysis-summary">{{ analysis.summary.text }}</p>
+        <p v-if="analysis.summary.text" class="analysis-summary"><LineBreakText :text="analysis.summary.text" /></p>
         <div class="attribution-grid">
           <div><span>净资产较昨日</span><strong :class="trendClass(analysis.summary.netAssetsChange)">{{ formatSignedAmount(analysis.summary.netAssetsChange) }}</strong></div>
           <div><span>Chaser 变动</span><strong :class="trendClass(analysis.summary.chaserChange)">{{ formatSignedAmount(analysis.summary.chaserChange) }}</strong></div>
@@ -167,7 +168,7 @@ function portfolioChange(item: PortfolioGroup): string {
               <div><dt>本金</dt><dd>{{ formatAmount(rawNumber(analysis.chaser, 'principal')) }} U</dd></div>
             </dl>
             <p v-if="rawText(analysis.chaser, 'drawdown_note')" class="warning-copy">
-              {{ rawText(analysis.chaser, 'drawdown_note') }}
+              <LineBreakText :text="rawText(analysis.chaser, 'drawdown_note')" />
             </p>
           </article>
           <article v-if="analysis.options">
@@ -196,7 +197,7 @@ function portfolioChange(item: PortfolioGroup): string {
           <div v-for="[type, points] in analysisRiskGroups" :key="type" class="risk-group">
             <h4>{{ type }}</h4>
             <template v-for="(point, index) in points" :key="`${type}-${index}`">
-              <p v-if="point.text || point.content">{{ point.text || point.content }}</p>
+              <p v-if="point.text || point.content"><LineBreakText :text="point.text || point.content" /></p>
               <p v-else-if="point.type === 'price_alert'">
                 {{ point.asset }} · {{ point.action }} · 当前价 {{ point.price ?? '—' }} · 价格差 {{ point.priceDiff ?? '—' }}
               </p>
@@ -239,9 +240,9 @@ function portfolioChange(item: PortfolioGroup): string {
           <details v-for="risk in items" :key="risk.id || risk.content" class="risk-item">
             <summary>
               <span v-if="risk.level" class="risk-level" :class="risk.level">{{ risk.level }}</span>
-              {{ risk.content || risk.id }}
+              <LineBreakText :text="risk.content || risk.id" />
             </summary>
-            <p v-if="risk.rawMarkdown" class="risk-raw">{{ risk.rawMarkdown }}</p>
+            <p v-if="risk.rawMarkdown" class="risk-raw"><LineBreakText :text="risk.rawMarkdown" /></p>
             <p v-if="risk.sourcePart" class="risk-source">来源：{{ risk.sourcePart }}</p>
           </details>
         </details>
