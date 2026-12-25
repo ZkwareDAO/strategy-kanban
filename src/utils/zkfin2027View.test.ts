@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountDisplayName,
+  buildAccountChartSlices,
   buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
@@ -205,6 +206,42 @@ describe('r5 <10U 过滤与分账号视图', () => {
     expect(accountDisplayName(accounts[2])).toBe('bank / empty')
     expect(formatQuantityValue(6.45448512)).toBe('6.45448512')
     expect(formatQuantityValue(null)).toBe('—')
+  })
+
+  it('buildAccountChartSlices：Top 8 + 其他，零余额不参与且占比合计 100%', () => {
+    const accounts: Zkfin2027Account[] = Array.from({ length: 11 }, (_, index) => ({
+      source: 'cex',
+      venue: 'binance',
+      account: `acct${index + 1}`,
+      address: null,
+      totalU: String((11 - index) * 100),
+      tokens: [],
+    }))
+    accounts.push({
+      source: 'bank',
+      venue: null,
+      account: 'zero',
+      address: null,
+      totalU: '0.00',
+      tokens: [],
+    })
+    const views = buildAccountViews(accounts, String((11 * 12 / 2) * 100))
+    const slices = buildAccountChartSlices(views)
+    expect(slices).toHaveLength(9)
+    expect(slices.slice(0, 8).map((slice) => slice.name)).toEqual([
+      'cex / binance / acct1',
+      'cex / binance / acct2',
+      'cex / binance / acct3',
+      'cex / binance / acct4',
+      'cex / binance / acct5',
+      'cex / binance / acct6',
+      'cex / binance / acct7',
+      'cex / binance / acct8',
+    ])
+    expect(slices[8]).toMatchObject({ name: '其他', fullName: '其他 3 个账号', value: 600, color: OTHER_SLICE_COLOR })
+    expect(slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
+    expect(slices.every((slice) => slice.value > 0)).toBe(true)
+    expect(buildAccountChartSlices(buildAccountViews([accounts[11]], '0'))).toEqual([])
   })
 })
 

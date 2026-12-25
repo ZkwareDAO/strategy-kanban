@@ -8,6 +8,7 @@ import { mapWithConcurrency } from '@/utils/concurrency'
 import { formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
 import {
   accountDisplayName,
+  buildAccountChartSlices,
   buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
@@ -146,18 +147,9 @@ const tokenHistoryOption = computed<EChartsOption>(() => ({
     areaStyle: { color: 'rgba(37, 125, 224, 0.08)' },
   }],
 }))
-const accountChartHeight = computed(() => `${Math.max(180, accountViews.value.length * 28 + 24)}px`)
+const accountChartSlices = computed(() => buildAccountChartSlices(accountViews.value))
 const accountChartOption = computed<EChartsOption>(() => ({
-  grid: { left: 132, right: 52, top: 6, bottom: 6 },
-  xAxis: { type: 'value', show: false },
-  yAxis: {
-    type: 'category',
-    inverse: true,
-    data: accountViews.value.map((account) => accountDisplayName(account)),
-    axisLine: { show: false },
-    axisTick: { show: false },
-    axisLabel: { color: '#475569', fontSize: 11, width: 122, overflow: 'truncate' },
-  },
+  color: accountChartSlices.value.map((slice) => slice.color),
   tooltip: {
     trigger: 'item',
     confine: true,
@@ -168,29 +160,26 @@ const accountChartOption = computed<EChartsOption>(() => ({
       const index = typeof params === 'object' && params !== null
         ? (params as { dataIndex?: number }).dataIndex
         : undefined
-      const account = typeof index === 'number' ? accountViews.value[index] : undefined
-      if (!account) return ''
-      return `${escapeHtml(accountDisplayName(account))}<br/>小计 U：${formatMoneyText(account.totalU)}<br/>占比：${formatSharePercent(account.share)}`
+      const slice = typeof index === 'number' ? accountChartSlices.value[index] : undefined
+      if (!slice) return ''
+      return `${escapeHtml(slice.fullName)}<br/>小计 U：${formatMoneyNumber(slice.value)}<br/>占比：${formatSharePercent(slice.share)}`
     },
   },
   series: [{
-    type: 'bar',
-    data: accountViews.value.map((account) => account.total ?? 0),
-    barMaxWidth: 14,
-    itemStyle: { color: '#257de0', borderRadius: [0, 4, 4, 0] },
-    label: {
-      show: true,
-      position: 'right',
-      color: '#64748b',
-      fontSize: 11,
-      formatter: (params: unknown) => {
-        const index = typeof params === 'object' && params !== null
-          ? (params as { dataIndex?: number }).dataIndex
-          : undefined
-        const account = typeof index === 'number' ? accountViews.value[index] : undefined
-        return account ? formatSharePercent(account.share) : ''
-      },
+    type: 'pie',
+    radius: ['58%', '82%'],
+    center: ['50%', '50%'],
+    startAngle: 90,
+    avoidLabelOverlap: false,
+    itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 4 },
+    label: { show: false },
+    labelLine: { show: false },
+    emphasis: {
+      scale: true,
+      scaleSize: 4,
+      itemStyle: { shadowBlur: 14, shadowColor: 'rgba(15, 34, 61, 0.18)' },
     },
+    data: accountChartSlices.value.map((slice) => ({ name: slice.name, value: slice.value })),
   }],
 }))
 
@@ -656,27 +645,48 @@ onMounted(() => {
               <span>分账号占比图与明细（{{ accountViews.length }} 个账号 · 合计 {{ formatMoneyText(report.totals.totalAssetsU) }} U）</span>
               <span class="summary-hint">点击展开 / 收起</span>
             </summary>
-            <div class="accounts-chart-layout">
-              <div class="accounts-chart">
-                <div class="accounts-section-label">各账号占比</div>
-                <EChartPanel
-                  v-if="accountViews.length > 0"
-                  :option="accountChartOption"
-                  :height="accountChartHeight"
-                />
+            <div class="composition-visual accounts-composition">
+              <div class="chart-wrap">
+                <template v-if="accountChartSlices.length > 0">
+                  <EChartPanel :option="accountChartOption" height="240px" />
+                  <div class="chart-center" aria-hidden="true">
+                    <span>账号合计 (U)</span>
+                    <strong>{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
+                  </div>
+                </template>
+                <p v-else class="muted">暂无可视化数据</p>
               </div>
-              <div class="accounts-share">
-                <div class="accounts-section-label">账号占比明细</div>
-                <ul class="account-share-list">
-                  <li v-for="account in accountViews" :key="`share-${account.key}`">
-                    <span class="account-share-name" :title="accountDisplayName(account)">
-                      {{ accountDisplayName(account) }}
-                    </span>
-                    <span class="account-share-value">{{ formatMoneyText(account.totalU) }}</span>
-                    <strong class="account-share-pct">{{ formatSharePercent(account.share) }}</strong>
+              <div class="chart-side">
+                <div v-if="accountChartSlices.length > 0" class="legend-head">
+                  <span>账号余额占比</span>
+                  <span class="legend-head-note">Top 8 与「其他」</span>
+                </div>
+                <ul v-if="accountChartSlices.length > 0" class="legend-list">
+                  <li
+                    v-for="slice in accountChartSlices"
+                    :key="slice.key"
+                    class="legend-item"
+                    :title="`${slice.fullName}，小计 U ${formatMoneyNumber(slice.value)}，占比 ${formatSharePercent(slice.share)}`"
+                  >
+                    <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
+                    <span class="legend-name">{{ slice.name }}</span>
+                    <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
+                    <span class="legend-share">{{ formatSharePercent(slice.share) }}</span>
                   </li>
                 </ul>
               </div>
+            </div>
+            <div class="accounts-share">
+              <div class="accounts-section-label">全部账号占比明细（{{ accountViews.length }} 个）</div>
+              <ul class="account-share-list">
+                <li v-for="account in accountViews" :key="`share-${account.key}`">
+                  <span class="account-share-name" :title="accountDisplayName(account)">
+                    {{ accountDisplayName(account) }}
+                  </span>
+                  <span class="account-share-value">{{ formatMoneyText(account.totalU) }}</span>
+                  <strong class="account-share-pct">{{ formatSharePercent(account.share) }}</strong>
+                </li>
+              </ul>
             </div>
             <div class="accounts-grid">
               <article v-for="account in accountViews" :key="account.key" class="account-card">
@@ -1798,12 +1808,8 @@ onMounted(() => {
   background: #f8fafc;
 }
 
-.accounts-chart-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-  gap: 18px;
-  align-items: start;
-  margin: 12px 0 14px;
+.accounts-composition {
+  margin-bottom: 14px;
 }
 
 .accounts-section-label {
@@ -1813,16 +1819,9 @@ onMounted(() => {
   font-weight: 600;
 }
 
-.accounts-chart {
-  min-width: 0;
-  padding: 10px 12px 6px;
-  border: 1px solid #eef2f7;
-  border-radius: 10px;
-  background: #fbfdff;
-}
-
 .accounts-share {
   min-width: 0;
+  margin-bottom: 14px;
 }
 
 .account-share-list {
@@ -1830,7 +1829,8 @@ onMounted(() => {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
 
   li {
     display: grid;
@@ -2392,10 +2392,6 @@ onMounted(() => {
     gap: 16px;
   }
 
-  .accounts-chart-layout {
-    grid-template-columns: 1fr;
-  }
-
   .utility-grid {
     grid-template-columns: 1fr;
   }
@@ -2482,7 +2478,7 @@ onMounted(() => {
     font-size: 16px;
   }
 
-  .accounts-chart-layout {
+  .account-share-list {
     grid-template-columns: 1fr;
   }
 

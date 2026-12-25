@@ -320,9 +320,9 @@ describe('Zkfin2027 页面 r3 排版', () => {
           venue: 'binance',
           account: 'spot-main',
           address: null,
-          total_u: '600.00',
+          total_u: '303924.34',
           tokens: [
-            { token: 'eth', quantity: '1', price_u: '500', value_u: '500.00' },
+            { token: 'eth', quantity: '1', price_u: '303824.34', value_u: '303824.34' },
             { token: 'ada', quantity: '100', price_u: '1', value_u: '100.00' },
             { token: 'tiny', quantity: '1', price_u: '5', value_u: '5.00' },
           ],
@@ -332,9 +332,9 @@ describe('Zkfin2027 页面 r3 排版', () => {
           venue: 'ethereum',
           account: 'wallet',
           address: '0x1234567890abcdef',
-          total_u: '1000.00',
+          total_u: '800000.00',
           tokens: [
-            { token: 'btc', quantity: '0.01', price_u: '100000', value_u: '1000.00' },
+            { token: 'btc', quantity: '0.01', price_u: '800000', value_u: '800000.00' },
           ],
         },
         {
@@ -364,41 +364,48 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const charts = wrapper.findAllComponents({ name: 'EChartPanel' })
     const accountChart = charts.find((chart) => {
       const option = chart.props('option') as { series?: Array<{ type?: string }> }
-      return option?.series?.[0]?.type === 'bar'
+      return option?.series?.[0]?.type === 'pie' && chart.element.closest('.accounts-composition')
     })
     expect(accountChart).toBeTruthy()
     const accountOption = accountChart!.props('option') as {
-      series: Array<{ data: number[] }>
-      yAxis: { data: string[] }
+      series: Array<{ data: Array<{ name: string; value: number }> }>
       tooltip: { formatter: (params: unknown) => string }
     }
-    expect(accountOption.series[0].data).toEqual([1000, 600, 0])
-    expect(accountOption.yAxis.data).toEqual([
-      'chain / ethereum / wallet',
-      'cex / binance / spot-main',
-      'bank / empty-account',
+    expect(accountOption.series[0].data).toEqual([
+      { name: 'chain / ethereum / wallet', value: 800000 },
+      { name: 'cex / binance / spot-main', value: 303924.34 },
     ])
     const accountTooltip = accountOption.tooltip.formatter({ dataIndex: 0 })
     expect(accountTooltip).toContain('chain / ethereum / wallet')
-    expect(accountTooltip).toContain('小计 U：1,000.00')
-    expect(accountTooltip).toContain('占比：0.09%')
+    expect(accountTooltip).toContain('小计 U：800,000.00')
+    expect(accountTooltip).toContain('占比：72.47%')
+
+    const accountLegend = panel.findAll('.accounts-composition .legend-item')
+    expect(accountLegend).toHaveLength(2)
+    expect(accountLegend[0].text()).toContain('chain / ethereum / wallet')
+    expect(accountLegend[0].text()).toContain('800,000.00')
+    expect(accountLegend[0].text()).toContain('72.47%')
+    expect(accountLegend[1].text()).toContain('27.53%')
+    expect(panel.find('.accounts-composition .chart-center').text()).toContain('账号合计 (U)')
+    expect(panel.find('.accounts-composition .chart-center').text()).toContain('1,103,924.34')
 
     const shareRows = panel.findAll('.account-share-list li')
     expect(shareRows).toHaveLength(3)
     expect(shareRows[0].text()).toContain('chain / ethereum / wallet')
-    expect(shareRows[0].text()).toContain('1,000.00')
-    expect(shareRows[0].text()).toContain('0.09%')
-    expect(shareRows[1].text()).toContain('0.05%')
+    expect(shareRows[0].text()).toContain('800,000.00')
+    expect(shareRows[0].text()).toContain('72.47%')
+    expect(shareRows[1].text()).toContain('303,924.34')
+    expect(shareRows[1].text()).toContain('27.53%')
     expect(shareRows[2].text()).toContain('0.00%')
 
     const cards = panel.findAll('.account-card')
     expect(cards).toHaveLength(3)
     expect(cards.map((card) => card.find('.account-name').text())).toEqual(['wallet', 'spot-main', 'empty-account'])
-    expect(cards[1].text()).toContain('小计 U · 占比 0.05%')
+    expect(cards[1].text()).toContain('小计 U · 占比 27.53%')
     expect(cards[0].text()).toContain('chain')
     expect(cards[0].text()).toContain('ethereum')
     expect(cards[0].text()).toContain('0x1234567890abcdef')
-    expect(cards[0].text()).toContain('1,000.00')
+    expect(cards[0].text()).toContain('800,000.00')
 
     const firstDetails = cards[0].find('details.account-details')
     expect(firstDetails.attributes('open')).toBeUndefined()

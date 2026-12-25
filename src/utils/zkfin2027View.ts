@@ -231,6 +231,53 @@ export function accountDisplayName(account: Pick<AccountView, 'source' | 'venue'
   return parts.length > 0 ? parts.join(' / ') : '—'
 }
 
+export interface AccountChartSlice {
+  key: string
+  name: string
+  fullName: string
+  value: number
+  share: number
+  color: string
+}
+
+/** 账号余额占比切片：正余额账号按小计降序 Top 8 + 其余合并「其他」（零余额不参与图形）。 */
+export function buildAccountChartSlices(
+  views: AccountView[],
+  topN = TOKEN_CHART_TOP_N,
+): AccountChartSlice[] {
+  const positive = views
+    .filter((view) => (view.total ?? 0) > 0)
+    .sort((a, b) => (b.total as number) - (a.total as number))
+  const denominator = positive.reduce((sum, view) => sum + (view.total ?? 0), 0)
+  if (!(denominator > 0)) return []
+  const limit = Math.min(Math.max(1, topN), TOKEN_CHART_COLORS.length)
+  const top = positive.slice(0, limit)
+  const rest = positive.slice(limit)
+  const slices: AccountChartSlice[] = top.map((view, index) => {
+    const name = accountDisplayName(view)
+    return {
+      key: `acct-${index}-${view.key}`,
+      name,
+      fullName: name,
+      value: view.total as number,
+      share: (view.total as number) / denominator,
+      color: TOKEN_CHART_COLORS[index],
+    }
+  })
+  const otherValue = rest.reduce((sum, view) => sum + (view.total ?? 0), 0)
+  if (otherValue > 0) {
+    slices.push({
+      key: 'acct-other',
+      name: '其他',
+      fullName: `其他 ${rest.length} 个账号`,
+      value: otherValue,
+      share: otherValue / denominator,
+      color: OTHER_SLICE_COLOR,
+    })
+  }
+  return slices
+}
+
 /** 分账号视图：账号按 total_u 降序（缺失置后），占比以总资产为分母，账号内代币价值降序并套用 <10U 过滤。 */
 export function buildAccountViews(
   accounts: Zkfin2027Account[],
