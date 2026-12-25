@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import Zkfin2027 from './Zkfin2027.vue'
-import type { Zkfin2027Report } from '@/models/zkfin2027'
+import { parseZkfin2027Report } from '@/data/adapters/zkfin2027'
 
 const repository = vi.hoisted(() => ({
   getIndex: vi.fn(),
@@ -12,117 +12,147 @@ vi.mock('@/data/repository/zkfin2027Repository', () => ({
   zkfin2027Repository: repository,
 }))
 
-const wrappers: VueWrapper[] = []
-
-function makeTokens(count = 34) {
-  return Array.from({ length: count }, (_, index) => ({
-    token: index === 0 ? 'ada' : `tok${String(index).padStart(2, '0')}`,
-    quantity: index === 0 ? '0.00910000' : String(index * 10),
-    priceU: index === 0 ? '0.130552' : '1',
-    valueU: index < 2 ? '0.00' : String(index * 100),
-  }))
+const EChartStub = {
+  name: 'EChartPanel',
+  props: ['option', 'height'],
+  template: '<div class="echart-stub" />',
 }
 
-function makeReport(overrides: Partial<Zkfin2027Report> = {}): Zkfin2027Report {
+const wrappers: VueWrapper[] = []
+
+const TOP_TOKENS: Array<[string, string, string, string]> = [
+  ['btc', '6.45448512', '49418', '318967.75'],
+  ['fil', '443127.009526431724905801', '0.443462', '196509.99'],
+  ['max', '29196.710548', '5.6718', '165597.90'],
+  ['eth', '98.587421304890389271', '1564.3', '154220.30'],
+  ['hkd', '823830.31', '0.1282', '105615.05'],
+  ['usd', '64998.52', '1', '64998.52'],
+  ['cny', '213477.71', '0.1351', '28840.84'],
+  ['usdt', '28037.51443673', '0.999556', '28025.07'],
+]
+
+const OTHER_TOKENS: Array<[string, string, string, string]> = [
+  ['sol', '270.216092633', '61.32', '16569.65'],
+  ['jlp', '3328.071684', '3.37', '11215.60'],
+  ['uni', '100', '80', '8000.00'],
+  ['doge', '20000', '0.2681835', '5363.67'],
+]
+
+function rawReport() {
+  const zeroTokens = Array.from({ length: 22 }, (_, index) => ({
+    token: index === 0 ? 'ada' : `zero${index}`,
+    quantity: index === 0 ? '0.00910000' : '0',
+    price_u: index === 0 ? '0.130552' : '0',
+    value_u: '0.00',
+  }))
+  const configItems = [
+    { name: 'CJH', kind: 'config', currency: 'usdt', amount: '15075.637', price_u: '0.999556', value_u: '15068.94', note: 'portfolio=CJH' },
+    ...Array.from({ length: 18 }, (_, index) => ({
+      name: `CFG${index + 1}`,
+      kind: 'config',
+      currency: 'usdt',
+      amount: '10000',
+      price_u: '1',
+      value_u: '10000.00',
+      note: `note ${index + 1}`,
+    })),
+    { name: 'LAST', kind: 'config', currency: 'fil', amount: '194000', price_u: '0.4443375', value_u: '86201.47', note: 'last config' },
+  ]
+  const negativeItems = [
+    { name: 'bank/bank_assets/蔡庆丰', kind: 'negative_balance', currency: 'cny', amount: '35690.62', price_u: '0.1351', value_u: '4821.80', note: '负余额绝对值计入负债;原始数量=-35690.62' },
+    { name: 'chain/ethereum/eth_wallet_main', kind: 'negative_balance', currency: 'usdc', amount: '10157.894473', price_u: '0.999791', value_u: '10155.77', note: '负余额绝对值计入负债;原始数量=-10157.894473' },
+    { name: 'chain/ethereum/eth_wallet_main', kind: 'negative_balance', currency: 'usdt', amount: '56508.928336', price_u: '0.999556', value_u: '56483.84', note: '负余额绝对值计入负债;原始数量=-56508.928336' },
+  ]
   return {
     header: {
       date: '2026-12-25',
-      dataTimepoint: '0941',
-      runId: '2026-12-25T0941-demo',
-      ruleVersion: 'v1',
-      configEffectiveDates: { bank_assets: '2026-12-25', rules: '2026-12-23' },
-      configSha256: { bank_assets: '7f5fda3d3f778c327bc7ad7d', rules: '22694a55f752219ecbd7f055' },
-      rawManifestSummary: '3 个文件, sha256=demo',
-      generatedAt: '2026-12-25T09:42:30+08:00',
+      data_timepoint: '0941',
+      run_id: '2026-12-25T0941-a3fb05',
+      rule_version: 'v1',
+      config_effective_dates: { bank_assets: '2026-12-25', chains: '2026-12-25', rules: '2026-12-23' },
+      config_sha256: {
+        bank_assets: '7f5fda3d3f778c327bc7ad7dccb6d67f47aac0889a799a703c2b37795d5dbf9e',
+        chains: '57d2d5740fe05329a23dfdeef42d0665392359d7bfae3cd859ec5e6cb38d6a06',
+        rules: '22694a55f752219ecbd7f05508ed06125ae05627b54c05f2b728c8391ff7c269',
+      },
+      raw_manifest_summary: '3 个文件, sha256=5573ae87731f5f82b045db3c0f706cf02013f326164cf1a0ae0817ca75e2c54e',
+      generated_at: '2026-12-25T13:36:05+08:00',
     },
     totals: {
-      totalAssetsU: '1032462.93',
-      totalLiabilitiesU: '281270.41',
-      netAssetsU: '751192.52',
-      liabilitiesPending: false,
-      tokens: makeTokens(),
-      unpriced: [{ token: 'unknown-token', quantity: '1' }],
+      total_assets_u: '1103924.34',
+      total_liabilities_u: '352731.82',
+      net_assets_u: '751192.52',
+      liabilities_pending: false,
+      tokens: [
+        ...[...TOP_TOKENS, ...OTHER_TOKENS].map(([token, quantity, priceU, valueU]) => ({
+          token,
+          quantity,
+          price_u: priceU,
+          value_u: valueU,
+        })),
+        ...zeroTokens,
+      ],
+      unpriced: [{ token: '7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1', quantity: '1' }],
     },
     liabilities: {
-      items: [
-        {
-          name: 'CJH',
-          kind: 'config',
-          currency: 'usdt',
-          amount: '15075.637',
-          priceU: '0.999556',
-          valueU: '15068.94',
-          note: 'portfolio=CJH | column=ai_crypto_usdt',
-        },
-      ],
-      totalU: '281270.41',
+      items: [...configItems, ...negativeItems],
+      total_u: '352731.82',
       pending: false,
     },
-    selfServiceBalance: {
+    self_service_balance: {
       exchange: 'ctp',
-      account: 'ctp-demo',
-      instrumentType: 'futures',
+      account: 'ctp-cqf',
+      instrument_type: 'futures',
       source: 'trading-service/balance',
       endpoint: '/api/v1/exchange/balance',
-      collectedAt: '2026-12-25T09:42:19+08:00',
+      collected_at: '2026-12-25T09:42:19+08:00',
       ok: true,
-      httpStatus: '200',
-      code: '0',
+      http_status: 200,
+      code: 0,
       message: 'success',
       reason: null,
-      errorKind: null,
-      serverTimeMs: '1700000000000',
+      error_kind: null,
+      server_time_ms: 1700000000000,
       balances: [
         {
           currency: 'CNY',
           equity: '71505.345',
           available: '64030.14',
-          marginUsed: '3622.5',
-          unrealizedPnl: '0',
-          updateMs: null,
+          margin_used: '3622.5',
+          unrealized_pnl: '0',
+          update_ms: null,
         },
       ],
     },
-    ...overrides,
   }
 }
 
-function emptyReport(): Zkfin2027Report {
-  return {
-    header: {
-      date: null,
-      dataTimepoint: null,
-      runId: null,
-      ruleVersion: null,
-      configEffectiveDates: {},
-      configSha256: {},
-      rawManifestSummary: null,
-      generatedAt: null,
-    },
-    totals: {
-      totalAssetsU: null,
-      totalLiabilitiesU: null,
-      netAssetsU: null,
-      liabilitiesPending: false,
-      tokens: [],
-      unpriced: [],
-    },
-    liabilities: { items: [], totalU: null, pending: false },
-    selfServiceBalance: null,
-  }
+function makeReport(mutate?: (raw: ReturnType<typeof rawReport>) => void) {
+  const raw = rawReport()
+  mutate?.(raw)
+  return parseZkfin2027Report(raw)
+}
+
+function emptyReport() {
+  return parseZkfin2027Report({})
 }
 
 async function mountPage() {
-  const wrapper = mount(Zkfin2027)
+  const wrapper = mount(Zkfin2027, {
+    global: { stubs: { EChartPanel: EChartStub } },
+  })
   wrappers.push(wrapper)
   await flushPromises()
   await flushPromises()
   return wrapper
 }
 
-function firstTokenRow(wrapper: VueWrapper): string[] {
-  const cells = wrapper.findAll('.token-panel tbody tr')[0].findAll('td')
-  return cells.map((cell) => cell.text())
+function mockReady(report = makeReport()) {
+  repository.getIndex.mockResolvedValue({
+    value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
+    status: 'ok',
+  })
+  repository.getReport.mockResolvedValue({ value: report, status: 'ok' })
 }
 
 afterEach(() => {
@@ -130,113 +160,228 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('Zkfin2027 页面', () => {
-  it('默认加载 index.latest，展示页头、汇总、34 代币、自服务余额与负债合计', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
-
+describe('Zkfin2027 页面 r3 排版', () => {
+  it('顶部工具条只放标题/日期/时点，首屏 hero 展示总资产/总负债/净资产', async () => {
+    mockReady()
     const wrapper = await mountPage()
 
     expect(repository.getReport).toHaveBeenCalledWith('2026-12-25')
-    const select = wrapper.find<HTMLSelectElement>('#zkfin2027-date')
-    expect(select.element.value).toBe('2026-12-25')
-    expect(select.findAll('option').map((option) => option.text())).toEqual(['2026-12-25', '2026-12-24'])
-    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1032462.93')
-    expect(wrapper.find('[data-metric="total-liabilities"]').text()).toBe('281270.41')
-    expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('751192.52')
-    expect(wrapper.find('.token-panel').text()).toContain('共 34 个代币')
-    expect(wrapper.findAll('.token-panel tbody tr')).toHaveLength(34)
-    expect(wrapper.text()).toContain('2026-12-25T0941-demo')
-    expect(wrapper.text()).toContain('v1')
-    expect(wrapper.text()).toContain('3 个文件, sha256=demo')
-    expect(wrapper.text()).toContain('7f5fda3d3f77')
-    expect(wrapper.text()).toContain('不计入总资产')
-    expect(wrapper.find('.self-service-panel').text()).toContain('71505.345')
-    expect(wrapper.find('[data-metric="liabilities-total"]').text()).toBe('281270.41')
-    expect(wrapper.find('.liabilities-table').text()).toContain('CJH')
+    expect(wrapper.find('#zkfin2027-date').element).toHaveProperty('value', '2026-12-25')
+    const toolbar = wrapper.find('.top-toolbar')
+    expect(toolbar.text()).toContain('zkfin2027')
+    expect(toolbar.text()).toContain('数据日期')
+    expect(toolbar.text()).toContain('2026-12-25')
+    expect(toolbar.text()).toContain('数据时点')
+    expect(toolbar.text()).toContain('0941')
+    expect(toolbar.text()).not.toContain('2026-12-25T0941-a3fb05')
+    expect(toolbar.text()).not.toContain('run_id')
+    expect(toolbar.text()).not.toContain('raw_manifest')
+    expect(toolbar.text()).not.toContain('config_sha')
+
+    const hero = wrapper.find('.hero')
+    expect(hero.find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
+    expect(hero.find('[data-metric="total-liabilities"]').text()).toBe('352,731.82')
+    expect(hero.find('[data-metric="net-assets"]').text()).toBe('751,192.52')
+    expect(wrapper.find('[data-metric="liabilities-total"]').text()).toBe('352,731.82')
+    expect(hero.text()).not.toContain('liabilities_pending')
+
+    // 报告信息全部在页面最底部、默认折叠
+    const details = wrapper.find('.report-details')
+    expect(details.exists()).toBe(true)
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.text()).toContain('2026-12-25T0941-a3fb05')
+    expect(details.text()).toContain('v1')
+    expect(details.text()).toContain('2026-12-25T13:36:05+08:00')
+    expect(details.text()).toContain('3 个文件, sha256=5573ae87731f5f82')
+    expect(details.text()).toContain('7f5fda3d3f77')
+    expect(details.text()).not.toContain('7f5fda3d3f778c327bc7ad7dccb6d67f47aac0889a799a703c2b37795d5dbf9e')
+
+    const html = wrapper.html()
+    expect(html.indexOf('分代币构成')).toBeLessThan(html.indexOf('报告信息与配置'))
+    expect(html.indexOf('报告信息与配置')).toBeGreaterThan(html.indexOf('自服务余额'))
+
+    await wrapper.find('.link-btn').trigger('click')
+    expect(wrapper.find('.report-details').text()).toContain(
+      '7f5fda3d3f778c327bc7ad7dccb6d67f47aac0889a799a703c2b37795d5dbf9e',
+    )
   })
 
-  it('切换日期会读取对应 report.json 并重置排序', async () => {
+  it('liabilities_pending=true 提示位于 hero 总览内', async () => {
+    mockReady(makeReport((raw) => {
+      raw.totals.liabilities_pending = true
+      raw.liabilities.pending = true
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.hero').text()).toContain('liabilities_pending = true')
+    expect(wrapper.find('.liabilities-panel').text()).toContain('liabilities.pending = true')
+  })
+
+  it('分代币环形图 Top 8+其他，与表格数据一致，图例含价值与占比', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const chart = wrapper.findComponent({ name: 'EChartPanel' })
+    expect(chart.exists()).toBe(true)
+    const option = chart.props('option') as {
+      series: Array<{ type: string; data: Array<{ name: string; value: number }> }>
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    expect(option.series[0].type).toBe('pie')
+    expect(option.series[0].data).toHaveLength(9)
+    expect(option.series[0].data.map((item) => item.name)).toEqual([
+      'btc', 'fil', 'max', 'eth', 'hkd', 'usd', 'cny', 'usdt', '其他',
+    ])
+    expect(option.series[0].data.reduce((sum, item) => sum + item.value, 0)).toBeCloseTo(1103924.34, 2)
+    expect(option.series[0].data[8].value).toBeCloseTo(41148.92, 2)
+    const tooltip = option.tooltip.formatter({ dataIndex: 0 })
+    expect(tooltip).toContain('btc')
+    expect(tooltip).toContain('价值 U：318,967.75')
+    expect(tooltip).toContain('占比：28.89%')
+
+    const legendItems = wrapper.findAll('.legend-item')
+    expect(legendItems).toHaveLength(9)
+    expect(legendItems[0].text()).toContain('btc')
+    expect(legendItems[0].text()).toContain('318,967.75')
+    expect(legendItems[0].text()).toContain('28.89%')
+    expect(legendItems[8].text()).toContain('其他')
+    expect(legendItems[8].text()).toContain('41,148.92')
+  })
+
+  it('分代币表默认价值降序、可切换、含 0 值，合计行=总资产且占比 100%', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const rows = () => wrapper.findAll('.token-table tbody tr')
+    expect(rows()).toHaveLength(34)
+
+    const firstRowCells = () => rows()[0].findAll('td').map((cell) => cell.text())
+    expect(firstRowCells()).toEqual(['btc', '6.45448512', '49418', '318,967.75', '28.89%'])
+
+    const zeroRow = rows().find((row) => row.findAll('td')[0].text() === 'ada')
+    expect(zeroRow?.findAll('td')[3].text()).toBe('0.00')
+    expect(zeroRow?.findAll('td')[4].text()).toBe('0.00%')
+
+    const totalRow = wrapper.find('.token-table tfoot tr')
+    expect(totalRow.findAll('th,td').map((cell) => cell.text())).toEqual([
+      '合计', '—', '—', '1,103,924.34', '100.00%',
+    ])
+    expect(wrapper.find('[data-metric="token-total"]').text()).toBe('1,103,924.34')
+
+    await wrapper.find('.sort-btn').trigger('click')
+    expect(wrapper.find('.sort-btn').text()).toContain('↑')
+    expect(firstRowCells()[0]).toBe('ada')
+    expect(firstRowCells()[3]).toBe('0.00')
+
+    await wrapper.find('.sort-btn').trigger('click')
+    expect(firstRowCells()[0]).toBe('btc')
+    expect(wrapper.find('th[aria-sort="descending"]').exists()).toBe(true)
+  })
+
+  it('负债先总后明细：拆分 281,270.41 / 71,461.41 与占比，明细默认折叠可展开 23 项', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const panel = wrapper.find('.liabilities-panel')
+    const breakdown = panel.find('.liability-breakdown')
+    const items = breakdown.findAll('.breakdown-item')
+    expect(items[0].text()).toContain('配置 / 债务负债')
+    expect(items[0].text()).toContain('20 项')
+    expect(items[0].text()).toContain('281,270.41')
+    expect(items[0].text()).toContain('79.74%')
+    expect(items[1].text()).toContain('负余额负债')
+    expect(items[1].text()).toContain('3 项')
+    expect(items[1].text()).toContain('71,461.41')
+    expect(items[1].text()).toContain('20.26%')
+
+    const details = panel.find('details.liability-details')
+    expect(details.exists()).toBe(true)
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.find('summary').text()).toContain('负债明细（23 项）')
+    expect(details.findAll('.liabilities-table tbody tr')).toHaveLength(23)
+    expect(details.findAll('.liabilities-table tbody tr').filter((row) => row.text().includes('负余额'))).toHaveLength(3)
+    expect(details.find('.liabilities-table').text()).toContain('CJH')
+    expect(details.find('.liabilities-table thead').text()).toContain('数量')
+    expect(details.find('[data-metric="liabilities-table-total"]').text()).toBe('352,731.82')
+  })
+
+  it('未定价代币与自服务余额标注不计入总资产，自服务 ok=false 展示降级消息', async () => {
+    mockReady(makeReport((raw) => {
+      raw.self_service_balance.ok = false
+      raw.self_service_balance.message = 'upstream timeout'
+      raw.self_service_balance.error_kind = 'timeout'
+    }))
+    const wrapper = await mountPage()
+    const unpriced = wrapper.find('.unpriced-panel')
+    expect(unpriced.text()).toContain('不计入总资产')
+    expect(unpriced.text()).toContain('7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1')
+    expect(unpriced.text()).toContain('数量 1')
+
+    const selfService = wrapper.find('.self-service-panel')
+    expect(selfService.text()).toContain('不计入总资产')
+    expect(selfService.text()).toContain('ctp')
+    expect(selfService.text()).toContain('ctp-cqf')
+    expect(selfService.text()).toContain('71505.345')
+    expect(selfService.text()).toContain('余额读取降级')
+    expect(selfService.text()).toContain('upstream timeout')
+  })
+
+  it('切换日期重新读取对应报告并重置排序与 sha 展开状态', async () => {
+    const report25 = makeReport()
+    const report24 = makeReport((raw) => {
+      raw.header.date = '2026-12-24'
+      raw.header.data_timepoint = '2230'
+      raw.header.run_id = '2026-12-24T2230-29cecd'
+      raw.totals.total_assets_u = '1039658.28'
+      raw.totals.total_liabilities_u = '282561.41'
+      raw.totals.net_assets_u = '757096.87'
+      raw.totals.tokens = [
+        { token: 'btc', quantity: '1', price_u: '100', value_u: '100.00' },
+      ]
+      raw.liabilities = { items: [], total_u: '282561.41', pending: false }
+    })
     repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-24', '2026-12-25'], latest: '2026-12-25' },
+      value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
       status: 'ok',
     })
-    repository.getReport
-      .mockResolvedValueOnce({ value: makeReport(), status: 'ok' })
-      .mockResolvedValueOnce({
-        value: makeReport({
-          header: { ...makeReport().header, date: '2026-12-24', runId: '2026-12-24T0900-demo' },
-          totals: { ...makeReport().totals, totalAssetsU: '999999.99' },
-        }),
-        status: 'ok',
-      })
-
+    repository.getReport.mockImplementation(async (date: string) => ({
+      value: date === '2026-12-24' ? report24 : report25,
+      status: 'ok',
+    }))
     const wrapper = await mountPage()
     await wrapper.find('.sort-btn').trigger('click')
-    expect(firstTokenRow(wrapper)[0]).toBe('tok33')
+    await wrapper.find('.link-btn').trigger('click')
 
     await wrapper.find('#zkfin2027-date').setValue('2026-12-24')
     await flushPromises()
+    await flushPromises()
 
     expect(repository.getReport).toHaveBeenLastCalledWith('2026-12-24')
-    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('999999.99')
-    expect(wrapper.text()).toContain('2026-12-24T0900-demo')
-    expect(firstTokenRow(wrapper)[0]).toBe('ada')
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,039,658.28')
+    expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('757,096.87')
+    expect(wrapper.find('.top-toolbar').text()).toContain('2230')
+    expect(wrapper.find('.sort-btn').text()).toContain('↓')
+    expect(wrapper.find('.report-details').text()).not.toContain(
+      '7f5fda3d3f778c327bc7ad7dccb6d67f47aac0889a799a703c2b37795d5dbf9e',
+    )
   })
 
-  it('按价值排序支持降序/升序/恢复，0 值代币始终保留', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
-
-    const wrapper = await mountPage()
-    const sortButton = wrapper.find('.sort-btn')
-    expect(firstTokenRow(wrapper)[3]).toBe('0.00')
-    expect(wrapper.findAll('.token-panel tbody tr')).toHaveLength(34)
-
-    await sortButton.trigger('click')
-    expect(firstTokenRow(wrapper)).toEqual(['tok33', '330', '1', '3300'])
-    expect(wrapper.findAll('.token-panel tbody tr')).toHaveLength(34)
-
-    await sortButton.trigger('click')
-    expect(firstTokenRow(wrapper)).toEqual(['ada', '0.00910000', '0.130552', '0.00'])
-    expect(wrapper.find('th[aria-sort="ascending"]').exists()).toBe(true)
-    expect(wrapper.findAll('.token-panel tbody tr')).toHaveLength(34)
-
-    await sortButton.trigger('click')
-    expect(firstTokenRow(wrapper)[0]).toBe('ada')
-    expect(wrapper.find('th[aria-sort="none"]').exists()).toBe(true)
-  })
-
-  it('index 缺失 404 时显示空态，不请求报告', async () => {
+  it('index 缺失 404 显示空态且不请求报告', async () => {
     repository.getIndex.mockResolvedValue({ value: null, status: 'missing' })
-
     const wrapper = await mountPage()
-
     expect(wrapper.text()).toContain('暂无 zkfin2027 数据')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(repository.getReport).not.toHaveBeenCalled()
   })
 
-  it('报告缺失 404 时显示该日空态', async () => {
+  it('报告缺失 404 显示该日空态', async () => {
     repository.getIndex.mockResolvedValue({
       value: { dates: ['2026-12-25'], latest: '2026-12-25' },
       status: 'ok',
     })
     repository.getReport.mockResolvedValue({ value: null, status: 'missing' })
-
     const wrapper = await mountPage()
-
     expect(wrapper.text()).toContain('该日暂无报告')
-    expect(wrapper.find('[data-metric="total-assets"]').exists()).toBe(false)
+    expect(wrapper.find('.hero').exists()).toBe(false)
   })
 
-  it('索引/报告读取异常显示错误并可重试', async () => {
+  it('索引/报告读取错误显示重试，不抛错', async () => {
     repository.getIndex.mockResolvedValueOnce({ value: null, status: 'error' })
     const wrapper = await mountPage()
     expect(wrapper.find('[role="alert"]').text()).toContain('日期索引读取失败')
@@ -255,98 +400,46 @@ describe('Zkfin2027 页面', () => {
     await wrapper.find('.action-btn').trigger('click')
     await flushPromises()
     await flushPromises()
-    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1032462.93')
-  })
-
-  it('pending 与自服务余额降级时显示明确提示', async () => {
-    const report = makeReport({
-      totals: { ...makeReport().totals, liabilitiesPending: true },
-      liabilities: { ...makeReport().liabilities, pending: true },
-      selfServiceBalance: {
-        ...makeReport().selfServiceBalance!,
-        ok: false,
-        message: 'upstream timeout',
-        errorKind: 'timeout',
-        balances: [],
-      },
-    })
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: report, status: 'ok' })
-
-    const wrapper = await mountPage()
-
-    expect(wrapper.text()).toContain('liabilities_pending = true')
-    expect(wrapper.text()).toContain('liabilities.pending = true')
-    expect(wrapper.text()).toContain('余额读取降级')
-    expect(wrapper.text()).toContain('upstream timeout')
-    expect(wrapper.text()).toContain('暂无余额明细')
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
   })
 
   it('数据文本一律转义渲染，不产生注入节点', async () => {
-    const report = makeReport({
-      totals: {
-        ...makeReport().totals,
-        tokens: [
-          {
-            token: '<img src=x onerror="window.__xss=1">',
-            quantity: '1',
-            priceU: '1',
-            valueU: '1',
-          },
-        ],
-      },
-      liabilities: {
-        items: [
-          {
-            name: '<script>window.__xss=2</script>',
-            kind: 'k',
-            currency: 'usdt',
-            amount: '1',
-            priceU: '1',
-            valueU: '1',
-            note: '<img src=y onerror="window.__xss=3">',
-          },
-        ],
-        totalU: '1',
-        pending: false,
-      },
-      selfServiceBalance: {
-        ...makeReport().selfServiceBalance!,
-        account: '<img src=z onerror="window.__xss=4">',
-      },
-    })
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: report, status: 'ok' })
-
+    const malicious = '<img src=x onerror="window.__xss=1">'
+    mockReady(makeReport((raw) => {
+      raw.header.data_timepoint = malicious
+      raw.totals.tokens = [
+        { token: malicious, quantity: '1', price_u: '1', value_u: '999999.00' },
+        ...raw.totals.tokens.slice(1),
+      ]
+      raw.liabilities.items[0].name = '<script>window.__xss=2</script>'
+      raw.liabilities.items[0].note = malicious
+      raw.self_service_balance.account = malicious
+    }))
     const wrapper = await mountPage()
-
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('script').exists()).toBe(false)
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined()
-    expect(wrapper.text()).toContain('<img src=x onerror="window.__xss=1">')
+    expect(wrapper.find('.token-table').text()).toContain(malicious)
     expect(wrapper.html()).toContain('&lt;img src=x')
+
+    const option = wrapper.findComponent({ name: 'EChartPanel' }).props('option') as {
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    const tooltip = option.tooltip.formatter({ dataIndex: 0 })
+    expect(tooltip).toContain('&lt;img src=x')
+    expect(tooltip).not.toContain('<img src=x')
   })
 
-  it('报告字段缺失或为空时不崩溃，显示占位', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: emptyReport(), status: 'ok' })
-
+  it('字段缺失/空数组时不崩溃，显示占位', async () => {
+    mockReady(emptyReport())
     const wrapper = await mountPage()
-
     expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('—')
-    expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('—')
     expect(wrapper.find('[data-metric="liabilities-total"]').text()).toBe('—')
+    expect(wrapper.text()).toContain('暂无可视化数据')
     expect(wrapper.text()).toContain('暂无代币明细')
-    expect(wrapper.text()).toContain('暂无自服务余额数据')
     expect(wrapper.text()).toContain('暂无负债明细')
+    expect(wrapper.find('.unpriced-panel').exists()).toBe(false)
+    expect(wrapper.text()).toContain('暂无自服务余额数据')
+    expect(wrapper.find('.report-details').exists()).toBe(true)
   })
 })

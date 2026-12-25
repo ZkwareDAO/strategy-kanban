@@ -1,10 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import type { EChartsOption } from 'echarts'
+import EChartPanel from '@/components/charts/EChartPanel.vue'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
 import type { Zkfin2027Report } from '@/models/zkfin2027'
+import {
+  buildLiabilityBreakdown,
+  buildTokenChartSlices,
+  buildTokenShareRows,
+  escapeHtml,
+  formatMoneyNumber,
+  formatMoneyText,
+  formatSharePercent,
+  liabilityKindLabel,
+  parseNumericText,
+} from '@/utils/zkfin2027View'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error'
-type SortDirection = 'none' | 'desc' | 'asc'
+type SortDirection = 'desc' | 'asc'
 
 const indexStatus = ref<LoadStatus>('loading')
 const indexError = ref('')
@@ -14,7 +27,8 @@ const selectedDate = ref('')
 const reportStatus = ref<LoadStatus>('idle')
 const reportError = ref('')
 const report = ref<Zkfin2027Report | null>(null)
-const sortDirection = ref<SortDirection>('none')
+const sortDirection = ref<SortDirection>('desc')
+const showFullSha = ref(false)
 
 let indexSequence = 0
 let reportSequence = 0
@@ -26,6 +40,71 @@ const liabilities = computed(
   () => report.value?.liabilities ?? { items: [], totalU: null, pending: false },
 )
 const selfService = computed(() => report.value?.selfServiceBalance ?? null)
+
+const tokenView = computed(() => buildTokenShareRows(tokens.value, report.value?.totals.totalAssetsU ?? null))
+const sortedTokenRows = computed(() => {
+  const factor = sortDirection.value === 'desc' ? -1 : 1
+  return [...tokenView.value.rows].sort((a, b) => {
+    if (a.value === null && b.value === null) return 0
+    // 缺失值始终排最后，避免被当成 0 值
+    if (a.value === null) return 1
+    if (b.value === null) return -1
+    return (a.value - b.value) * factor
+  })
+})
+const tokenChartSlices = computed(() => buildTokenChartSlices(tokenView.value.rows, tokenView.value.total))
+const tokenTotalShare = computed(() => (
+  parseNumericText(report.value?.totals.totalAssetsU ?? null) !== null ? '100.00%' : '—'
+))
+
+const liabilityTotalRaw = computed(
+  () => liabilities.value.totalU ?? report.value?.totals.totalLiabilitiesU ?? null,
+)
+const liabilityBreakdown = computed(() => buildLiabilityBreakdown(
+  liabilities.value,
+  report.value?.totals.totalLiabilitiesU ?? null,
+))
+
+const tokenChartOption = computed<EChartsOption>(() => ({
+  color: tokenChartSlices.value.map((slice) => slice.color),
+  tooltip: {
+    trigger: 'item',
+    confine: true,
+    backgroundColor: 'rgba(15, 34, 61, 0.94)',
+    borderWidth: 0,
+    textStyle: { color: '#f8fafc', fontSize: 12 },
+    formatter: (params: unknown) => {
+      const list = Array.isArray(params) ? params : [params]
+      return list
+        .map((raw) => {
+          const index = typeof raw === 'object' && raw !== null
+            ? (raw as { dataIndex?: number }).dataIndex
+            : undefined
+          const slice = typeof index === 'number' ? tokenChartSlices.value[index] : undefined
+          if (!slice) return ''
+          return `${escapeHtml(slice.fullName)}<br/>价值 U：${formatMoneyNumber(slice.value)}<br/>占比：${formatSharePercent(slice.share)}`
+        })
+        .filter(Boolean)
+        .join('<br/><br/>')
+    },
+  },
+  series: [{
+    type: 'pie',
+    radius: ['58%', '82%'],
+    center: ['50%', '50%'],
+    startAngle: 90,
+    avoidLabelOverlap: false,
+    itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 4 },
+    label: { show: false },
+    labelLine: { show: false },
+    emphasis: {
+      scale: true,
+      scaleSize: 4,
+      itemStyle: { shadowBlur: 14, shadowColor: 'rgba(15, 34, 61, 0.18)' },
+    },
+    data: tokenChartSlices.value.map((slice) => ({ name: slice.name, value: slice.value })),
+  }],
+}))
 
 const configRows = computed(() => {
   const header = report.value?.header
@@ -39,54 +118,29 @@ const configRows = computed(() => {
     return {
       key,
       effectiveDate: header.configEffectiveDates[key] ?? null,
-      shortSha: fullSha ? shortSha(fullSha) : null,
       fullSha,
+      shortSha: fullSha ? shortShaText(fullSha) : null,
     }
   })
 })
 
-const sortedTokens = computed(() => {
-  if (sortDirection.value === 'none') return tokens.value
-  const factor = sortDirection.value === 'desc' ? -1 : 1
-  return [...tokens.value].sort((a, b) => {
-    const va = numericValue(a.valueU)
-    const vb = numericValue(b.valueU)
-    if (va === null && vb === null) return 0
-    // 缺失值无论升降序都排在最后，避免看起来像 0 值
-    if (va === null) return 1
-    if (vb === null) return -1
-    return (va - vb) * factor
-  })
-})
-
-const sortAria = computed<'none' | 'ascending' | 'descending'>(() => {
-  if (sortDirection.value === 'desc') return 'descending'
-  if (sortDirection.value === 'asc') return 'ascending'
-  return 'none'
-})
-const sortIndicator = computed(() => {
-  if (sortDirection.value === 'desc') return '↓'
-  if (sortDirection.value === 'asc') return '↑'
-  return '↕'
-})
-const sortTitle = computed(() => {
-  if (sortDirection.value === 'desc') return '按价值升序'
-  if (sortDirection.value === 'asc') return '恢复原始顺序'
-  return '按价值降序'
-})
-
-function numericValue(raw: string | null): number | null {
-  if (raw === null || raw === '') return null
-  const value = Number(raw)
-  return Number.isFinite(value) ? value : null
-}
+const sortAria = computed<'ascending' | 'descending'>(() => (
+  sortDirection.value === 'desc' ? 'descending' : 'ascending'
+))
+const sortIndicator = computed(() => (sortDirection.value === 'desc' ? '↓' : '↑'))
+const sortTitle = computed(() => (sortDirection.value === 'desc' ? '按价值升序' : '按价值降序'))
 
 function show(raw: string | null | undefined): string {
   return raw === null || raw === undefined || raw === '' ? '—' : raw
 }
 
-function shortSha(sha: string): string {
+function shortShaText(sha: string): string {
   return sha.length > 12 ? sha.slice(0, 12) : sha
+}
+
+function barWidth(share: number | null): string {
+  if (share === null || !Number.isFinite(share)) return '0%'
+  return `${Math.max(0, Math.min(100, share * 100)).toFixed(2)}%`
 }
 
 async function loadIndex(preferredDate?: string) {
@@ -125,7 +179,8 @@ async function loadIndex(preferredDate?: string) {
 async function loadReport(date: string) {
   if (!date) return
   selectedDate.value = date
-  sortDirection.value = 'none'
+  sortDirection.value = 'desc'
+  showFullSha.value = false
   const sequence = ++reportSequence
   reportStatus.value = 'loading'
   reportError.value = ''
@@ -165,9 +220,7 @@ function retryReport() {
 }
 
 function toggleValueSort() {
-  if (sortDirection.value === 'none') sortDirection.value = 'desc'
-  else if (sortDirection.value === 'desc') sortDirection.value = 'asc'
-  else sortDirection.value = 'none'
+  sortDirection.value = sortDirection.value === 'desc' ? 'asc' : 'desc'
 }
 
 onMounted(() => {
@@ -177,25 +230,34 @@ onMounted(() => {
 
 <template>
   <div class="zkfin2027-page">
-    <section class="page-heading">
-      <div>
-        <p class="eyebrow">ZKFIN 2027</p>
+    <header class="top-toolbar">
+      <div class="toolbar-title">
         <h1>zkfin2027</h1>
-        <p class="subtitle">新版 zkfin 报告只读展示，金额单位 U；仅展示数据，不改写报告。</p>
+        <span class="toolbar-tag">只读报告</span>
       </div>
-      <div v-if="indexStatus === 'ready' && dateOptions.length > 0" class="date-tools">
-        <label class="date-label" for="zkfin2027-date">数据日期</label>
-        <select
-          id="zkfin2027-date"
-          class="date-select"
-          :value="selectedDate"
-          @change="onDateChange"
-        >
-          <option v-for="date in dateOptions" :key="date" :value="date">{{ date }}</option>
-        </select>
-        <span v-if="reportStatus === 'loading'" class="loading-hint">读取中…</span>
+      <div class="toolbar-right">
+        <div v-if="reportStatus === 'ready' && report" class="date-chip" aria-label="数据日期与时点">
+          <span class="date-chip-label">数据日期</span>
+          <strong>{{ show(report.header.date ?? selectedDate) }}</strong>
+          <span class="date-chip-divider" aria-hidden="true"></span>
+          <span class="date-chip-label">数据时点</span>
+          <strong>{{ show(report.header.dataTimepoint) }}</strong>
+        </div>
+        <div class="date-tools">
+          <label class="date-label" for="zkfin2027-date">日期</label>
+          <select
+            id="zkfin2027-date"
+            class="date-select"
+            :value="selectedDate"
+            :disabled="indexStatus !== 'ready'"
+            @change="onDateChange"
+          >
+            <option v-for="date in dateOptions" :key="date" :value="date">{{ date }}</option>
+          </select>
+          <span v-if="reportStatus === 'loading'" class="loading-hint">读取中…</span>
+        </div>
       </div>
-    </section>
+    </header>
 
     <section v-if="indexStatus === 'loading'" class="state-card" aria-busy="true">
       正在读取日期索引…
@@ -229,274 +291,345 @@ onMounted(() => {
       </section>
 
       <template v-else-if="reportStatus === 'ready' && report">
-        <section class="panel header-panel">
-          <header class="panel-head">
-            <div>
-              <h2>报告信息</h2>
-              <p class="panel-sub">
-                数据日期 {{ show(report.header.date) }} · 数据时点 {{ show(report.header.dataTimepoint) }}
-              </p>
+        <section class="hero" aria-label="资产总览">
+          <div class="hero-main">
+            <span class="hero-label">总资产 (U)</span>
+            <strong class="hero-value" data-metric="total-assets">
+              {{ formatMoneyText(report.totals.totalAssetsU) }}
+            </strong>
+          </div>
+          <div class="hero-side">
+            <div class="hero-stat">
+              <span>总负债 (U)</span>
+              <strong data-metric="total-liabilities">{{ formatMoneyText(report.totals.totalLiabilitiesU) }}</strong>
             </div>
-          </header>
-          <dl class="meta-grid">
-            <div class="meta-item">
-              <dt>数据日期</dt>
-              <dd>{{ show(report.header.date) }}</dd>
+            <div class="hero-stat">
+              <span>净资产 (U)</span>
+              <strong data-metric="net-assets">{{ formatMoneyText(report.totals.netAssetsU) }}</strong>
             </div>
-            <div class="meta-item">
-              <dt>数据时点</dt>
-              <dd>{{ show(report.header.dataTimepoint) }}</dd>
-            </div>
-            <div class="meta-item">
-              <dt>run_id</dt>
-              <dd class="mono">{{ show(report.header.runId) }}</dd>
-            </div>
-            <div class="meta-item">
-              <dt>规则版本</dt>
-              <dd>{{ show(report.header.ruleVersion) }}</dd>
-            </div>
-            <div class="meta-item">
-              <dt>生成时间</dt>
-              <dd>{{ show(report.header.generatedAt) }}</dd>
-            </div>
-            <div class="meta-item wide">
-              <dt>raw manifest 摘要</dt>
-              <dd class="mono wrap">{{ show(report.header.rawManifestSummary) }}</dd>
-            </div>
-          </dl>
-          <div v-if="configRows.length > 0" class="config-block">
-            <h3>配置生效日与短 sha</h3>
-            <div class="table-wrap">
-              <table class="data-table compact-table">
-                <thead>
-                  <tr>
-                    <th scope="col">配置项</th>
-                    <th scope="col">生效日</th>
-                    <th scope="col">短 sha</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in configRows" :key="row.key">
-                    <td>{{ row.key }}</td>
-                    <td>{{ show(row.effectiveDate) }}</td>
-                    <td class="mono" :title="row.fullSha || ''">{{ show(row.shortSha) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <p v-if="report.totals.liabilitiesPending" class="hero-warning" role="status">
+              liabilities_pending = true：负债明细存在待处理项，总负债与净资产仅供参考。
+            </p>
           </div>
         </section>
 
-        <section class="summary-grid" aria-label="资产汇总">
-          <article class="summary-card">
-            <span class="summary-label">总资产 U</span>
-            <strong class="summary-value" data-metric="total-assets">
-              {{ show(report.totals.totalAssetsU) }}
-            </strong>
-          </article>
-          <article class="summary-card">
-            <span class="summary-label">总负债 U</span>
-            <strong class="summary-value" data-metric="total-liabilities">
-              {{ show(report.totals.totalLiabilitiesU) }}
-            </strong>
-          </article>
-          <article class="summary-card accent">
-            <span class="summary-label">净资产 U</span>
-            <strong class="summary-value" data-metric="net-assets">
-              {{ show(report.totals.netAssetsU) }}
-            </strong>
-          </article>
-        </section>
-
-        <div v-if="report.totals.liabilitiesPending" class="alert-warn" role="status">
-          liabilities_pending = true：负债明细存在待处理项，总负债与净资产仅供参考。
-        </div>
-
-        <div class="content-grid">
-          <section class="panel token-panel">
-            <header class="panel-head">
-              <div>
-                <h2>分代币明细</h2>
-                <p class="panel-sub">
-                  全量展示（含 0 值），共 {{ tokens.length }} 个代币；点击「价值 U」可排序。
-                </p>
-              </div>
-            </header>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">代币</th>
-                    <th scope="col" class="num">数量</th>
-                    <th scope="col" class="num">价格 U</th>
-                    <th scope="col" class="num" :aria-sort="sortAria">
-                      <button type="button" class="sort-btn" :title="sortTitle" @click="toggleValueSort">
-                        价值 U <span class="sort-ind" aria-hidden="true">{{ sortIndicator }}</span>
-                      </button>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-if="sortedTokens.length === 0">
-                    <td colspan="4" class="empty-cell">暂无代币明细</td>
-                  </tr>
-                  <tr v-for="(row, index) in sortedTokens" :key="`${row.token}-${index}`">
-                    <td class="token-cell">{{ show(row.token) }}</td>
-                    <td class="num">{{ show(row.quantity) }}</td>
-                    <td class="num">{{ show(row.priceU) }}</td>
-                    <td class="num value-cell">{{ show(row.valueU) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <div class="side-column">
-            <section v-if="unpriced.length > 0" class="panel">
-              <header class="panel-head">
-                <div>
-                  <h2>未定价代币 <span class="count-badge">{{ unpriced.length }}</span></h2>
-                  <p class="panel-sub">缺少价格，未计入估值。</p>
-                </div>
-              </header>
-              <div class="table-wrap">
-                <table class="data-table compact-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">代币</th>
-                      <th scope="col" class="num">数量</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(row, index) in unpriced" :key="`${row.token}-${index}`">
-                      <td class="token-cell">{{ show(row.token) }}</td>
-                      <td class="num">{{ show(row.quantity) }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section class="panel self-service-panel">
-              <header class="panel-head">
-                <div>
-                  <h2>自服务余额 <span class="tag-warn">不计入总资产</span></h2>
-                  <p v-if="selfService" class="panel-sub">
-                    {{ show(selfService.exchange) }} · {{ show(selfService.account) }} ·
-                    {{ show(selfService.instrumentType) }}
-                  </p>
-                </div>
-              </header>
-              <template v-if="!selfService">
-                <p class="empty-cell">暂无自服务余额数据</p>
-              </template>
-              <template v-else>
-                <dl class="meta-grid compact">
-                  <div class="meta-item">
-                    <dt>exchange</dt>
-                    <dd>{{ show(selfService.exchange) }}</dd>
-                  </div>
-                  <div class="meta-item">
-                    <dt>account</dt>
-                    <dd>{{ show(selfService.account) }}</dd>
-                  </div>
-                  <div class="meta-item">
-                    <dt>ok</dt>
-                    <dd>{{ selfService.ok === null ? '—' : String(selfService.ok) }}</dd>
-                  </div>
-                  <div class="meta-item">
-                    <dt>collected_at</dt>
-                    <dd>{{ show(selfService.collectedAt) }}</dd>
-                  </div>
-                </dl>
-                <div v-if="selfService.ok === false" class="alert-danger" role="status">
-                  <strong>余额读取降级：</strong>{{ show(selfService.message) }}
-                  <span v-if="selfService.errorKind || selfService.httpStatus" class="degrade-detail">
-                    （{{ show(selfService.errorKind || selfService.httpStatus) }}）
-                  </span>
-                </div>
-                <div v-else-if="selfService.ok === null" class="alert-warn" role="status">
-                  余额状态未知：{{ show(selfService.message) }}
-                </div>
-                <div class="table-wrap">
-                  <table class="data-table compact-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">币种</th>
-                        <th scope="col" class="num">equity</th>
-                        <th scope="col" class="num">available</th>
-                        <th scope="col" class="num">margin_used</th>
-                        <th scope="col" class="num">unrealized_pnl</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-if="selfService.balances.length === 0">
-                        <td colspan="5" class="empty-cell">暂无余额明细</td>
-                      </tr>
-                      <tr v-for="(row, index) in selfService.balances" :key="`${row.currency}-${index}`">
-                        <td>{{ show(row.currency) }}</td>
-                        <td class="num value-cell">{{ show(row.equity) }}</td>
-                        <td class="num">{{ show(row.available) }}</td>
-                        <td class="num">{{ show(row.marginUsed) }}</td>
-                        <td class="num">{{ show(row.unrealizedPnl) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </template>
-            </section>
-          </div>
-        </div>
-
-        <section class="panel liabilities-panel">
+        <section class="panel composition-panel" aria-label="分代币构成">
           <header class="panel-head">
             <div>
-              <h2>负债明细 <span class="count-badge">{{ liabilities.items.length }}</span></h2>
-              <p class="panel-sub">金额单位 U；明细合计 {{ show(liabilities.totalU) }}。</p>
+              <h2>分代币构成</h2>
+              <p class="panel-sub">全量展示 {{ tokens.length }} 个代币（含 0 值），默认按价值降序。</p>
             </div>
           </header>
-          <div v-if="liabilities.pending" class="alert-warn" role="status">
-            liabilities.pending = true：负债明细尚未完整。
+
+          <div class="composition-visual">
+            <div class="chart-wrap">
+              <template v-if="tokenChartSlices.length > 0">
+                <EChartPanel :option="tokenChartOption" height="240px" />
+                <div class="chart-center" aria-hidden="true">
+                  <span>总资产 (U)</span>
+                  <strong>{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
+                </div>
+              </template>
+              <p v-else class="muted">暂无可视化数据</p>
+            </div>
+            <div class="chart-side">
+              <div v-if="tokenChartSlices.length > 0" class="legend-head">
+                <span>价值分布</span>
+                <span class="legend-head-note">Top 8 与「其他」</span>
+              </div>
+              <ul v-if="tokenChartSlices.length > 0" class="legend-list">
+                <li
+                  v-for="slice in tokenChartSlices"
+                  :key="slice.key"
+                  class="legend-item"
+                  :title="`${slice.fullName}，价值 U ${formatMoneyNumber(slice.value)}，占比 ${formatSharePercent(slice.share)}`"
+                >
+                  <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
+                  <span class="legend-name">{{ slice.name }}</span>
+                  <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
+                  <span class="legend-share">{{ formatSharePercent(slice.share) }}</span>
+                </li>
+              </ul>
+            </div>
           </div>
+
           <div class="table-wrap">
-            <table class="data-table liabilities-table">
+            <table class="data-table token-table">
               <thead>
                 <tr>
-                  <th scope="col">名称</th>
-                  <th scope="col">类型</th>
-                  <th scope="col">币种</th>
-                  <th scope="col" class="num">金额</th>
-                  <th scope="col" class="num">价格 U</th>
-                  <th scope="col" class="num">价值 U</th>
-                  <th scope="col">备注</th>
+                  <th scope="col">代币</th>
+                  <th scope="col" class="num">数量</th>
+                  <th scope="col" class="num">价格 (U)</th>
+                  <th scope="col" class="num" :aria-sort="sortAria">
+                    <button type="button" class="sort-btn" :title="sortTitle" @click="toggleValueSort">
+                      价值 (U) <span class="sort-ind" aria-hidden="true">{{ sortIndicator }}</span>
+                    </button>
+                  </th>
+                  <th scope="col" class="num">占比</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="liabilities.items.length === 0">
-                  <td colspan="7" class="empty-cell">暂无负债明细</td>
+                <tr v-if="sortedTokenRows.length === 0">
+                  <td colspan="5" class="empty-cell">暂无代币明细</td>
                 </tr>
-                <tr v-for="(item, index) in liabilities.items" :key="`${item.name ?? 'item'}-${index}`">
-                  <td>{{ show(item.name) }}</td>
-                  <td>{{ show(item.kind) }}</td>
-                  <td>{{ show(item.currency) }}</td>
-                  <td class="num">{{ show(item.amount) }}</td>
-                  <td class="num">{{ show(item.priceU) }}</td>
-                  <td class="num value-cell">{{ show(item.valueU) }}</td>
-                  <td class="note-cell">{{ show(item.note) }}</td>
+                <tr v-for="(row, index) in sortedTokenRows" :key="`${row.token}-${index}`">
+                  <td class="token-cell">{{ show(row.token) }}</td>
+                  <td class="num">{{ show(row.quantity) }}</td>
+                  <td class="num">{{ show(row.priceU) }}</td>
+                  <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
+                  <td class="num">{{ formatSharePercent(row.share) }}</td>
                 </tr>
               </tbody>
               <tfoot>
-                <tr>
-                  <th colspan="5" scope="row" class="total-label">合计 U</th>
-                  <td class="num value-cell" data-metric="liabilities-total">
-                    {{ show(liabilities.totalU) }}
+                <tr class="total-row">
+                  <th scope="row">合计</th>
+                  <td class="num">—</td>
+                  <td class="num">—</td>
+                  <td class="num value-cell" data-metric="token-total">
+                    {{ formatMoneyText(report.totals.totalAssetsU) }}
                   </td>
-                  <td></td>
+                  <td class="num">{{ tokenTotalShare }}</td>
                 </tr>
               </tfoot>
             </table>
           </div>
         </section>
+
+        <section class="panel liabilities-panel" aria-label="负债">
+          <header class="panel-head">
+            <div>
+              <h2>负债</h2>
+              <p class="panel-sub">先看负债总额与结构，再按需展开明细。</p>
+            </div>
+          </header>
+
+          <div class="liability-summary">
+            <div class="liability-total">
+              <span class="liability-total-label">总负债 (U)</span>
+              <strong data-metric="liabilities-total">{{ formatMoneyText(liabilityTotalRaw) }}</strong>
+            </div>
+            <div class="liability-breakdown">
+              <div class="breakdown-item">
+                <div class="breakdown-head">
+                  <span class="breakdown-label">配置 / 债务负债 <em>{{ liabilityBreakdown.otherCount }} 项</em></span>
+                  <strong>{{ formatMoneyNumber(liabilityBreakdown.otherTotal) }}</strong>
+                </div>
+                <div class="breakdown-track" aria-hidden="true">
+                  <span class="breakdown-fill other" :style="{ width: barWidth(liabilityBreakdown.otherShare) }"></span>
+                </div>
+                <span class="breakdown-share">{{ formatSharePercent(liabilityBreakdown.otherShare) }}</span>
+              </div>
+              <div class="breakdown-item negative">
+                <div class="breakdown-head">
+                  <span class="breakdown-label">负余额负债 <em>{{ liabilityBreakdown.negativeCount }} 项</em></span>
+                  <strong>{{ formatMoneyNumber(liabilityBreakdown.negativeTotal) }}</strong>
+                </div>
+                <div class="breakdown-track" aria-hidden="true">
+                  <span class="breakdown-fill negative" :style="{ width: barWidth(liabilityBreakdown.negativeShare) }"></span>
+                </div>
+                <span class="breakdown-share">{{ formatSharePercent(liabilityBreakdown.negativeShare) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <p v-if="liabilities.pending" class="inline-warning" role="status">
+            liabilities.pending = true：负债明细尚未完整。
+          </p>
+
+          <details class="liability-details">
+            <summary>
+              <span>负债明细（{{ liabilities.items.length }} 项）</span>
+              <span class="summary-hint">点击展开 / 收起</span>
+            </summary>
+            <div class="table-wrap details-table-wrap">
+              <table class="data-table liabilities-table">
+                <thead>
+                  <tr>
+                    <th scope="col">名称</th>
+                    <th scope="col">类型</th>
+                    <th scope="col">币种</th>
+                    <th scope="col" class="num">数量</th>
+                    <th scope="col" class="num">价格 (U)</th>
+                    <th scope="col" class="num">价值 (U)</th>
+                    <th scope="col">备注</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="liabilities.items.length === 0">
+                    <td colspan="7" class="empty-cell">暂无负债明细</td>
+                  </tr>
+                  <tr v-for="(item, index) in liabilities.items" :key="`${item.name ?? 'item'}-${index}`">
+                    <td>{{ show(item.name) }}</td>
+                    <td>
+                      <span :class="{ 'kind-negative': item.kind === 'negative_balance' }">
+                        {{ liabilityKindLabel(item.kind) }}
+                      </span>
+                    </td>
+                    <td>{{ show(item.currency) }}</td>
+                    <td class="num">{{ show(item.amount) }}</td>
+                    <td class="num">{{ show(item.priceU) }}</td>
+                    <td class="num value-cell">{{ formatMoneyText(item.valueU) }}</td>
+                    <td class="note-cell">{{ show(item.note) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr class="total-row">
+                    <th colspan="5" scope="row" class="total-label">合计 (U)</th>
+                    <td class="num value-cell" data-metric="liabilities-table-total">
+                      {{ formatMoneyText(liabilityTotalRaw) }}
+                    </td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <div class="utility-grid" :class="{ 'utility-grid--single': unpriced.length === 0 }">
+          <section v-if="unpriced.length > 0" class="panel unpriced-panel" aria-label="未定价代币">
+            <header class="panel-head">
+              <div>
+                <h2>未定价代币 <span class="tag-neutral">不计入总资产</span></h2>
+                <p class="panel-sub">{{ unpriced.length }} 项缺少价格，未计入估值。</p>
+              </div>
+            </header>
+            <ul class="unpriced-list">
+              <li v-for="(row, index) in unpriced" :key="`${row.token}-${index}`">
+                <span class="unpriced-token">{{ show(row.token) }}</span>
+                <span class="unpriced-qty">数量 {{ show(row.quantity) }}</span>
+              </li>
+            </ul>
+          </section>
+
+          <section class="panel self-service-panel" aria-label="自服务余额">
+            <header class="panel-head">
+              <div>
+                <h2>自服务余额 <span class="tag-neutral">不计入总资产</span></h2>
+                <p v-if="selfService" class="panel-sub">
+                  {{ show(selfService.exchange) }} · {{ show(selfService.account) }} ·
+                  {{ show(selfService.instrumentType) }}
+                </p>
+              </div>
+            </header>
+            <template v-if="!selfService">
+              <p class="empty-cell">暂无自服务余额数据</p>
+            </template>
+            <template v-else>
+              <dl class="meta-grid compact">
+                <div class="meta-item">
+                  <dt>exchange</dt>
+                  <dd>{{ show(selfService.exchange) }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>account</dt>
+                  <dd>{{ show(selfService.account) }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>ok</dt>
+                  <dd>{{ selfService.ok === null ? '—' : String(selfService.ok) }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>collected_at</dt>
+                  <dd>{{ show(selfService.collectedAt) }}</dd>
+                </div>
+              </dl>
+              <div v-if="selfService.ok === false" class="alert-danger" role="status">
+                <strong>余额读取降级：</strong>{{ show(selfService.message) }}
+                <span v-if="selfService.errorKind || selfService.httpStatus" class="degrade-detail">
+                  （{{ show(selfService.errorKind || selfService.httpStatus) }}）
+                </span>
+              </div>
+              <div v-else-if="selfService.ok === null" class="alert-warn" role="status">
+                余额状态未知：{{ show(selfService.message) }}
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">币种</th>
+                      <th scope="col" class="num">equity</th>
+                      <th scope="col" class="num">available</th>
+                      <th scope="col" class="num">margin_used</th>
+                      <th scope="col" class="num">unrealized_pnl</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-if="selfService.balances.length === 0">
+                      <td colspan="5" class="empty-cell">暂无余额明细</td>
+                    </tr>
+                    <tr v-for="(row, index) in selfService.balances" :key="`${row.currency}-${index}`">
+                      <td>{{ show(row.currency) }}</td>
+                      <td class="num value-cell">{{ show(row.equity) }}</td>
+                      <td class="num">{{ show(row.available) }}</td>
+                      <td class="num">{{ show(row.marginUsed) }}</td>
+                      <td class="num">{{ show(row.unrealizedPnl) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </section>
+        </div>
+
+        <details class="report-details">
+          <summary>
+            <span class="report-summary-title">报告信息与配置</span>
+            <span class="report-summary-hint">数据时点 / run_id / 规则版本 / 生成时间 / 配置 sha / manifest</span>
+          </summary>
+          <div class="report-body">
+            <dl class="meta-grid">
+              <div class="meta-item">
+                <dt>data_timepoint</dt>
+                <dd>{{ show(report.header.dataTimepoint) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>run_id</dt>
+                <dd class="mono">{{ show(report.header.runId) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>rule_version</dt>
+                <dd>{{ show(report.header.ruleVersion) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>generated_at</dt>
+                <dd>{{ show(report.header.generatedAt) }}</dd>
+              </div>
+              <div class="meta-item wide">
+                <dt>raw_manifest_summary</dt>
+                <dd class="mono wrap">{{ show(report.header.rawManifestSummary) }}</dd>
+              </div>
+            </dl>
+            <div v-if="configRows.length > 0" class="config-block">
+              <div class="config-head">
+                <h3>config_effective_dates / config_sha256</h3>
+                <button type="button" class="link-btn" @click="showFullSha = !showFullSha">
+                  {{ showFullSha ? '收起完整 sha' : '展开完整 sha' }}
+                </button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">配置项</th>
+                      <th scope="col">生效日</th>
+                      <th scope="col">sha256</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in configRows" :key="row.key">
+                      <td>{{ row.key }}</td>
+                      <td>{{ show(row.effectiveDate) }}</td>
+                      <td class="mono sha-cell" :title="row.fullSha || ''">
+                        {{ show(showFullSha ? row.fullSha : row.shortSha) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </details>
       </template>
     </template>
   </div>
@@ -504,48 +637,86 @@ onMounted(() => {
 
 <style scoped lang="scss">
 .zkfin2027-page {
-  max-width: 1520px;
+  max-width: 1400px;
   margin: 0 auto;
-  padding: 28px 24px 52px;
+  padding: 20px 24px 56px;
 }
 
-.page-heading {
+.top-toolbar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 20px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
-.eyebrow {
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1.6px;
-  margin-bottom: 5px;
+.toolbar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+
+  h1 {
+    font-size: 26px;
+    letter-spacing: -0.5px;
+    line-height: 1.15;
+  }
 }
 
-h1 {
-  font-size: 28px;
-  letter-spacing: -0.4px;
-}
-
-.subtitle {
-  margin-top: 6px;
+.toolbar-tag {
   color: #64748b;
-  font-size: 13px;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #dbe6f4;
+  border-radius: 9px;
+  background: #f8fbff;
+  color: #0f172a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  strong {
+    font-weight: 600;
+  }
+}
+
+.date-chip-label {
+  color: #64748b;
+}
+
+.date-chip-divider {
+  width: 1px;
+  height: 12px;
+  background: #cbd5e1;
+  margin: 0 2px;
 }
 
 .date-tools {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .date-label {
-  color: #475569;
-  font-size: 13px;
-  white-space: nowrap;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .date-select {
@@ -558,6 +729,11 @@ h1 {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 
   &:focus-visible {
     outline: 2px solid #93c5fd;
@@ -575,7 +751,7 @@ h1 {
   text-align: center;
   background: #fff;
   border: 1px dashed #cbd5e1;
-  border-radius: 14px;
+  border-radius: 16px;
   color: #64748b;
 
   h2 {
@@ -613,13 +789,95 @@ h1 {
   }
 }
 
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  gap: 28px;
+  align-items: end;
+  padding: 26px 30px;
+  margin-bottom: 18px;
+  border-radius: 20px;
+  color: #eaf1ff;
+  background:
+    radial-gradient(120% 150% at 100% 0%, #1f426f 0%, #10233f 48%, #0b1830 100%);
+  box-shadow: 0 16px 36px rgba(15, 34, 61, 0.18);
+}
+
+.hero-main {
+  min-width: 0;
+}
+
+.hero-label {
+  display: block;
+  margin-bottom: 6px;
+  color: #a9bfdd;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.hero-value {
+  display: block;
+  color: #ffffff;
+  font-size: clamp(38px, 4.6vw, 56px);
+  font-weight: 750;
+  line-height: 1.06;
+  letter-spacing: -1.4px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hero-side {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.hero-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+
+  span {
+    color: #a9bfdd;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  strong {
+    color: #ffffff;
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+}
+
+.hero-warning {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  padding: 8px 11px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .panel {
   min-width: 0;
-  padding: 20px 22px;
-  background: #fff;
-  border: 1px solid #eaf0f7;
+  padding: 22px 24px;
+  margin-bottom: 18px;
+  background: #ffffff;
+  border: 1px solid #e7eef7;
   border-radius: 16px;
-  box-shadow: 0 6px 22px rgba(30, 64, 175, 0.055);
+  box-shadow: 0 4px 18px rgba(30, 64, 175, 0.045);
 }
 
 .panel-head {
@@ -627,11 +885,11 @@ h1 {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 
   h2 {
-    font-size: 16px;
-    letter-spacing: 0.2px;
+    font-size: 17px;
+    letter-spacing: 0.1px;
   }
 }
 
@@ -642,176 +900,127 @@ h1 {
   line-height: 1.6;
 }
 
-.header-panel {
-  margin-bottom: 16px;
-}
-
-.meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px 18px;
-  margin: 0;
-
-  &.compact {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-bottom: 12px;
-  }
-}
-
-.meta-item {
-  min-width: 0;
-
-  &.wide {
-    grid-column: 1 / -1;
-  }
-
-  dt {
-    color: #94a3b8;
-    font-size: 11px;
-    letter-spacing: 0.3px;
-    margin-bottom: 2px;
-  }
-
-  dd {
-    margin: 0;
-    color: #1e293b;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.wrap {
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.config-block {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid #eef2f7;
-
-  h3 {
-    font-size: 13px;
-    color: #334155;
-    margin-bottom: 8px;
-  }
-}
-
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.summary-card {
-  padding: 18px 20px;
-  background: #fff;
-  border: 1px solid #eaf0f7;
-  border-radius: 14px;
-  box-shadow: 0 4px 16px rgba(30, 64, 175, 0.045);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-
-  &.accent {
-    border-color: #bfdbfe;
-    background: linear-gradient(135deg, #f8fbff, #eff6ff);
-  }
-}
-
-.summary-label {
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.summary-value {
-  color: #0f172a;
-  font-size: 24px;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.3px;
-  overflow-wrap: anywhere;
-}
-
-.alert-warn {
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border: 1px solid #fde68a;
-  border-radius: 10px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 13px;
-}
-
-.alert-danger {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid #fecaca;
-  border-radius: 10px;
-  background: #fef2f2;
-  color: #b91c1c;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.degrade-detail {
-  color: #dc2626;
-}
-
-.content-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin-bottom: 16px;
-}
-
-.side-column {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-
-.token-panel {
-  min-width: 0;
-}
-
-.liabilities-panel {
-  margin-bottom: 8px;
-}
-
-.count-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 22px;
-  height: 20px;
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #eef2ff;
-  color: #4338ca;
-  font-size: 11px;
-  font-weight: 600;
-  vertical-align: middle;
-}
-
-.tag-warn {
+.tag-neutral {
   display: inline-block;
   margin-left: 6px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #fff7ed;
-  color: #c2410c;
+  background: #f1f5f9;
+  color: #64748b;
   font-size: 11px;
   font-weight: 600;
   vertical-align: middle;
+}
+
+.composition-visual {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 26px;
+  align-items: center;
+  padding: 6px 4px 20px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.chart-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.chart-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+  text-align: center;
+
+  span {
+    color: #64748b;
+    font-size: 11px;
+  }
+
+  strong {
+    color: #0f172a;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    max-width: 96px;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
+  }
+}
+
+.chart-side {
+  min-width: 0;
+}
+
+.legend-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.legend-head-note {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.legend-item {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 62px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #334155;
+
+  &:hover {
+    background: #f8fafc;
+  }
+}
+
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.legend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.legend-value {
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.legend-share {
+  color: #64748b;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .table-wrap {
@@ -851,6 +1060,7 @@ h1 {
     border-top: 1px solid #dbe3ef;
     background: #f8fafc;
     font-weight: 600;
+    color: #0f172a;
   }
 
   .num {
@@ -865,36 +1075,19 @@ h1 {
   }
 }
 
+.token-table {
+  min-width: 560px;
+}
+
 .token-cell {
   font-weight: 500;
   overflow-wrap: anywhere;
-}
-
-.note-cell {
-  min-width: 220px;
-  max-width: 420px;
-  color: #64748b;
-  font-size: 12px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .empty-cell {
   padding: 22px 12px;
   text-align: center;
   color: #94a3b8;
-}
-
-.data-table .total-label {
-  text-align: right;
-}
-
-.compact-table {
-  th,
-  td {
-    padding: 7px 10px;
-  }
 }
 
 .sort-btn {
@@ -926,28 +1119,463 @@ h1 {
   font-size: 12px;
 }
 
+.total-label {
+  text-align: right;
+}
+
+.liability-summary {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.5fr);
+  gap: 22px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.liability-total {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: 13px;
+  background: #f8fafc;
+  border: 1px solid #e8eef6;
+
+  strong {
+    color: #0f172a;
+    font-size: 30px;
+    font-weight: 750;
+    line-height: 1.15;
+    letter-spacing: -0.6px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+}
+
+.liability-total-label {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.liability-breakdown {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+
+.breakdown-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 12px;
+}
+
+.breakdown-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  grid-column: 1 / -1;
+
+  strong {
+    color: #0f172a;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+.breakdown-label {
+  color: #475569;
+  font-size: 12px;
+
+  em {
+    color: #94a3b8;
+    font-style: normal;
+    font-size: 11px;
+    margin-left: 4px;
+  }
+}
+
+.breakdown-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #edf2f7;
+  overflow: hidden;
+}
+
+.breakdown-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+
+  &.other {
+    background: #257de0;
+  }
+
+  &.negative {
+    background: #f47230;
+  }
+}
+
+.breakdown-share {
+  color: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inline-warning {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 9px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+}
+
+.liability-details,
+.report-details {
+  border-top: 1px solid #eef2f7;
+  padding-top: 12px;
+
+  > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 2px;
+    user-select: none;
+
+    &:focus-visible {
+      outline: 2px solid #93c5fd;
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+  }
+}
+
+.summary-hint {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.details-table-wrap {
+  margin-top: 12px;
+}
+
+.liabilities-table {
+  min-width: 860px;
+}
+
+.kind-negative {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.note-cell {
+  min-width: 220px;
+  max-width: 420px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.utility-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 18px;
+  align-items: start;
+
+  .panel {
+    margin-bottom: 0;
+  }
+
+  &--single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.unpriced-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.unpriced-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.unpriced-token {
+  color: #334155;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.unpriced-qty {
+  color: #64748b;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+
+  &.compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 12px;
+  }
+}
+
+.meta-item {
+  min-width: 0;
+
+  &.wide {
+    grid-column: 1 / -1;
+  }
+
+  dt {
+    color: #94a3b8;
+    font-size: 11px;
+    letter-spacing: 0.2px;
+    margin-bottom: 2px;
+  }
+
+  dd {
+    margin: 0;
+    color: #1e293b;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.alert-danger {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.alert-warn {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+}
+
+.degrade-detail {
+  color: #dc2626;
+}
+
+.compact-table {
+  th,
+  td {
+    padding: 7px 10px;
+  }
+}
+
+.muted {
+  color: #94a3b8;
+  font-size: 12px;
+  text-align: center;
+  padding: 24px 0;
+}
+
+.report-details {
+  margin-top: 18px;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+  color: #475569;
+
+  > summary {
+    padding: 13px 16px;
+    font-weight: 600;
+    color: #475569;
+  }
+}
+
+.report-summary-title {
+  font-size: 13px;
+}
+
+.report-summary-hint {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 400;
+  text-align: right;
+}
+
+.report-body {
+  padding: 4px 16px 16px;
+  border-top: 1px solid #e7edf5;
+}
+
+.config-block {
+  margin-top: 14px;
+}
+
+.config-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+
+  h3 {
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 600;
+  }
+}
+
+.link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2563eb;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.sha-cell {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 @media (max-width: 1080px) {
-  .content-grid {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    align-items: stretch;
+  }
+
+  .composition-visual {
+    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .liability-summary {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .utility-grid {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 760px) {
   .zkfin2027-page {
-    padding: 20px 14px 40px;
+    padding: 14px 14px 40px;
   }
 
-  .page-heading {
-    flex-direction: column;
+  .top-toolbar {
     align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .summary-grid {
+  .toolbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .composition-visual {
     grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .hero {
+    padding: 20px;
+    border-radius: 16px;
+  }
+
+  .hero-value {
+    font-size: 36px;
+    letter-spacing: -0.8px;
+  }
+
+  .hero-stat strong {
+    font-size: 17px;
+  }
+
+  .panel {
+    padding: 18px 16px;
+    border-radius: 14px;
+  }
+
+  .panel-head h2 {
+    font-size: 16px;
+  }
+
+  .liability-total strong {
+    font-size: 26px;
+  }
+
+  .legend-item {
+    grid-template-columns: 10px minmax(0, 1fr) auto 56px;
   }
 
   .meta-grid.compact {
     grid-template-columns: 1fr;
+  }
+
+  .report-summary-hint {
+    display: none;
   }
 }
 </style>
