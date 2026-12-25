@@ -42,6 +42,7 @@ const refreshing = ref(false)
 const report = ref<Zkfin2027Report | null>(null)
 const sortDirection = ref<SortDirection>('desc')
 const showFullSha = ref(false)
+const showAccountCards = ref(false)
 const expandedToken = ref<string | null>(null)
 const tokenModalRef = ref<HTMLElement | null>(null)
 let lastFocusedRow: HTMLElement | null = null
@@ -331,6 +332,7 @@ async function loadReport(date: string) {
   selectedDate.value = date
   sortDirection.value = 'desc'
   showFullSha.value = false
+  showAccountCards.value = false
   expandedToken.value = null
   historyStatus.value = 'idle'
   historyReports.value = {}
@@ -633,18 +635,14 @@ onMounted(() => {
               <h2>分账号代币组成</h2>
               <p class="panel-sub">
                 <template v-if="hasAccounts">
-                  共 {{ accountViews.length }} 个账号，按小计降序；占比图与账号明细默认收起，点击展开。
+                  共 {{ accountViews.length }} 个账号，按小计降序；账号卡默认收起，点击「账号明细」展开。
                 </template>
                 <template v-else>按账号展示各账号代币组成。</template>
               </p>
             </div>
           </header>
           <div v-if="!hasAccounts" class="accounts-empty">数据源未提供分账号数据</div>
-          <details v-else class="accounts-details">
-            <summary>
-              <span>分账号占比图与明细（{{ accountViews.length }} 个账号 · 合计 {{ formatMoneyText(report.totals.totalAssetsU) }} U）</span>
-              <span class="summary-hint">点击展开 / 收起</span>
-            </summary>
+          <template v-else>
             <DonutShareChart
               class="accounts-composition"
               :slices="accountChartSlices"
@@ -656,7 +654,18 @@ onMounted(() => {
               value-label="小计 U"
               empty-text="暂无可视化数据"
             />
-            <div class="accounts-grid">
+            <div class="accounts-cards-section">
+              <button
+                type="button"
+                class="accounts-toggle"
+                :aria-expanded="showAccountCards ? 'true' : 'false'"
+                aria-controls="accounts-grid"
+                @click="showAccountCards = !showAccountCards"
+              >
+                <span>账号明细（{{ accountViews.length }} 个）</span>
+                <span class="summary-hint">{{ showAccountCards ? '点击收起' : '点击展开' }}</span>
+              </button>
+              <div v-if="showAccountCards" id="accounts-grid" class="accounts-grid">
               <article v-for="account in accountViews" :key="account.key" class="account-card">
                 <div class="account-head">
                   <div class="account-ident">
@@ -698,8 +707,9 @@ onMounted(() => {
                   </div>
                 </details>
               </article>
+              </div>
             </div>
-          </details>
+          </template>
         </section>
 
         <section class="panel liabilities-panel" aria-label="负债">
@@ -1768,11 +1778,44 @@ onMounted(() => {
   margin-bottom: 14px;
 }
 
+.accounts-cards-section {
+  padding-top: 10px;
+  border-top: 1px solid #eef2f7;
+}
+
+.accounts-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: #1d4ed8;
+    background: #f8fbff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
+}
+
 .accounts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
   gap: 12px;
   align-items: start;
+  margin-top: 12px;
 }
 
 .account-card {
@@ -2019,7 +2062,6 @@ onMounted(() => {
 .liability-details,
 .token-details,
 .account-details,
-.accounts-details,
 .report-details {
   border-top: 1px solid #eef2f7;
   padding-top: 12px;

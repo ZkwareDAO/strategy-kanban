@@ -313,7 +313,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(panel.findAll('.account-card')).toHaveLength(0)
   })
 
-  it('分账号代币组成按小计降序、默认折叠，展开后应用 <10U 隐藏并提示', async () => {
+  it('分账号代币组成按小计降序；账号卡默认隐藏，点击展开 3 张并可收起', async () => {
     mockReady(makeReport((raw) => {
       raw.accounts = [
         {
@@ -350,17 +350,14 @@ describe('Zkfin2027 页面 r3 排版', () => {
     }))
     const wrapper = await mountPage()
     const panel = wrapper.find('.accounts-panel')
-    const accountsDetails = panel.find('details.accounts-details')
-    expect(accountsDetails.exists()).toBe(true)
-    expect(accountsDetails.attributes('open')).toBeUndefined()
-    expect(accountsDetails.find('summary').text()).toContain(
-      '分账号占比图与明细（3 个账号 · 合计 1,103,924.34 U）',
-    )
-    await accountsDetails.find('summary').trigger('click')
-    if (!(accountsDetails.element as HTMLDetailsElement).open) {
-      ;(accountsDetails.element as HTMLDetailsElement).open = true
-    }
-    expect((accountsDetails.element as HTMLDetailsElement).open).toBe(true)
+    const accountsToggle = panel.find('.accounts-toggle')
+    expect(accountsToggle.exists()).toBe(true)
+    expect(accountsToggle.element.tagName).toBe('BUTTON')
+    expect(accountsToggle.attributes('aria-expanded')).toBe('false')
+    expect(accountsToggle.text()).toContain('账号明细（3 个）')
+    expect(accountsToggle.text()).toContain('点击展开')
+    expect(panel.findAll('.account-card')).toHaveLength(0)
+    expect(panel.find('.accounts-grid').exists()).toBe(false)
 
     const charts = wrapper.findAllComponents({ name: 'EChartPanel' })
     const accountChart = charts.find((chart) => {
@@ -393,6 +390,9 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(panel.find('.account-share-list').exists()).toBe(false)
     expect(panel.text()).not.toContain('全部账号占比明细')
 
+    await accountsToggle.trigger('click')
+    expect(accountsToggle.attributes('aria-expanded')).toBe('true')
+    expect(accountsToggle.text()).toContain('点击收起')
     const cards = panel.findAll('.account-card')
     expect(cards).toHaveLength(3)
     expect(cards.map((card) => card.find('.account-name').text())).toEqual(['wallet', 'spot-main', 'empty-account'])
@@ -431,6 +431,12 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const emptyDetails = cards[2].find('details.account-details')
     expect(emptyDetails.text()).toContain('暂无代币明细')
     expect(emptyDetails.findAll('.legend-item')).toHaveLength(0)
+
+    await accountsToggle.trigger('click')
+    expect(accountsToggle.attributes('aria-expanded')).toBe('false')
+    expect(accountsToggle.text()).toContain('点击展开')
+    expect(panel.findAll('.account-card')).toHaveLength(0)
+    expect(panel.find('.accounts-grid').exists()).toBe(false)
   })
 
   it('分账号区仅保留环图图例，「其他」可展开其余账号且无重复列表', async () => {
@@ -453,12 +459,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const panel = wrapper.find('.accounts-panel')
     expect(panel.text()).not.toContain('全部账号占比明细')
     expect(panel.find('.account-share-list').exists()).toBe(false)
-    const details = panel.find('details.accounts-details')
-    await details.find('summary').trigger('click')
-    if (!(details.element as HTMLDetailsElement).open) {
-      ;(details.element as HTMLDetailsElement).open = true
-    }
-    expect(panel.findAll('.account-card')).toHaveLength(10)
+    expect(panel.findAll('.account-card')).toHaveLength(0)
     const composition = panel.find('.accounts-composition')
     expect(composition.findAll('.legend-item')).toHaveLength(9)
     const otherLegend = composition.findAll('.legend-item').at(-1)!
@@ -479,6 +480,12 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     await toggle.trigger('click')
     expect(composition.find('.legend-other-list').exists()).toBe(false)
+
+    const accountsToggle = panel.find('.accounts-toggle')
+    expect(accountsToggle.attributes('aria-expanded')).toBe('false')
+    await accountsToggle.trigger('click')
+    expect(accountsToggle.attributes('aria-expanded')).toBe('true')
+    expect(panel.findAll('.account-card')).toHaveLength(10)
   })
 
   it('点击 btc 行展开变化明细：昨日与近 7 日（仅 3 日可用），再点收起', async () => {
