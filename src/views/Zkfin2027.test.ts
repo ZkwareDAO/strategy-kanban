@@ -390,14 +390,8 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(panel.find('.accounts-composition .chart-center').text()).toContain('账号合计 (U)')
     expect(panel.find('.accounts-composition .chart-center').text()).toContain('1,103,924.34')
 
-    const shareRows = panel.findAll('.account-share-list li')
-    expect(shareRows).toHaveLength(3)
-    expect(shareRows[0].text()).toContain('chain / ethereum / wallet')
-    expect(shareRows[0].text()).toContain('800,000.00')
-    expect(shareRows[0].text()).toContain('72.47%')
-    expect(shareRows[1].text()).toContain('303,924.34')
-    expect(shareRows[1].text()).toContain('27.53%')
-    expect(shareRows[2].text()).toContain('0.00%')
+    expect(panel.find('.account-share-list').exists()).toBe(false)
+    expect(panel.text()).not.toContain('全部账号占比明细')
 
     const cards = panel.findAll('.account-card')
     expect(cards).toHaveLength(3)
@@ -415,8 +409,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(firstDetails.find('.legend-item').text()).toContain('btc')
     expect(firstDetails.find('.legend-item').text()).toContain('800,000.00')
     expect(firstDetails.find('.legend-item').text()).toContain('100.00%')
-    expect(firstDetails.find('.chart-center').text()).toContain('账号小计 (U)')
-    expect(firstDetails.find('.chart-center').text()).toContain('800,000.00')
+    expect(firstDetails.find('.chart-center').exists()).toBe(false)
     const firstChart = firstDetails.findComponent({ name: 'EChartPanel' })
     expect(firstChart.exists()).toBe(true)
     const firstOption = firstChart.props('option') as { series: Array<{ type: string; data: Array<{ name: string; value: number }> }> }
@@ -438,6 +431,54 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const emptyDetails = cards[2].find('details.account-details')
     expect(emptyDetails.text()).toContain('暂无代币明细')
     expect(emptyDetails.findAll('.legend-item')).toHaveLength(0)
+  })
+
+  it('分账号区仅保留环图图例，「其他」可展开其余账号且无重复列表', async () => {
+    mockReady(makeReport((raw) => {
+      raw.accounts = Array.from({ length: 10 }, (_, index) => ({
+        source: 'cex',
+        venue: 'binance',
+        account: `acct${index + 1}`,
+        address: null,
+        total_u: String((10 - index) * 10000),
+        tokens: [{
+          token: 'eth',
+          quantity: '1',
+          price_u: String((10 - index) * 10000),
+          value_u: String((10 - index) * 10000),
+        }],
+      }))
+    }))
+    const wrapper = await mountPage()
+    const panel = wrapper.find('.accounts-panel')
+    expect(panel.text()).not.toContain('全部账号占比明细')
+    expect(panel.find('.account-share-list').exists()).toBe(false)
+    const details = panel.find('details.accounts-details')
+    await details.find('summary').trigger('click')
+    if (!(details.element as HTMLDetailsElement).open) {
+      ;(details.element as HTMLDetailsElement).open = true
+    }
+    expect(panel.findAll('.account-card')).toHaveLength(10)
+    const composition = panel.find('.accounts-composition')
+    expect(composition.findAll('.legend-item')).toHaveLength(9)
+    const otherLegend = composition.findAll('.legend-item').at(-1)!
+    expect(otherLegend.text()).toContain('其他')
+    const toggle = otherLegend.find('.other-toggle-btn')
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(composition.find('.legend-other-list').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const extra = composition.findAll('.legend-other-list li')
+    expect(extra).toHaveLength(2)
+    expect(extra[0].text()).toContain('cex / binance / acct9')
+    expect(extra[0].text()).toContain('20,000.00')
+    expect(extra[1].text()).toContain('cex / binance / acct10')
+    expect(extra[1].text()).toContain('10,000.00')
+
+    await toggle.trigger('click')
+    expect(composition.find('.legend-other-list').exists()).toBe(false)
   })
 
   it('点击 btc 行展开变化明细：昨日与近 7 日（仅 3 日可用），再点收起', async () => {

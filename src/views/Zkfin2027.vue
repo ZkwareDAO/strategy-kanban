@@ -158,6 +158,22 @@ const tokenHistoryOption = computed<EChartsOption>(() => ({
   }],
 }))
 const accountChartSlices = computed(() => buildAccountChartSlices(accountViews.value))
+const accountOtherDetails = computed(() => {
+  const topKeys = new Set(
+    accountViews.value
+      .filter((account) => (account.total ?? 0) > 0)
+      .slice(0, 8)
+      .map((account) => account.key),
+  )
+  return accountViews.value
+    .filter((account) => (account.total ?? 0) > 0 && !topKeys.has(account.key))
+    .map((account) => ({
+      key: account.key,
+      label: accountDisplayName(account),
+      valueText: formatMoneyText(account.totalU),
+      shareText: formatSharePercent(account.share),
+    }))
+})
 
 const liabilityTotalRaw = computed(
   () => liabilities.value.totalU ?? report.value?.totals.totalLiabilitiesU ?? null,
@@ -632,6 +648,7 @@ onMounted(() => {
             <DonutShareChart
               class="accounts-composition"
               :slices="accountChartSlices"
+              :other-details="accountOtherDetails"
               center-label="账号合计 (U)"
               :center-value="formatMoneyText(report.totals.totalAssetsU)"
               legend-title="账号余额占比"
@@ -639,18 +656,6 @@ onMounted(() => {
               value-label="小计 U"
               empty-text="暂无可视化数据"
             />
-            <div class="accounts-share">
-              <div class="accounts-section-label">全部账号占比明细（{{ accountViews.length }} 个）</div>
-              <ul class="account-share-list">
-                <li v-for="account in accountViews" :key="`share-${account.key}`">
-                  <span class="account-share-name" :title="accountDisplayName(account)">
-                    {{ accountDisplayName(account) }}
-                  </span>
-                  <span class="account-share-value">{{ formatMoneyText(account.totalU) }}</span>
-                  <strong class="account-share-pct">{{ formatSharePercent(account.share) }}</strong>
-                </li>
-              </ul>
-            </div>
             <div class="accounts-grid">
               <article v-for="account in accountViews" :key="account.key" class="account-card">
                 <div class="account-head">
@@ -685,6 +690,7 @@ onMounted(() => {
                       empty-text="暂无代币明细"
                       height="200px"
                       compact
+                      hide-center
                     />
                     <p v-if="account.tokenChartHiddenCount > 0" class="hidden-hint">
                       已隐藏 {{ account.tokenChartHiddenCount }} 项 &lt;10U
@@ -1762,58 +1768,6 @@ onMounted(() => {
   margin-bottom: 14px;
 }
 
-.accounts-section-label {
-  margin-bottom: 6px;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.accounts-share {
-  min-width: 0;
-  margin-bottom: 14px;
-}
-
-.account-share-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
-
-  li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto 58px;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
-    border-radius: 7px;
-    background: #f8fafc;
-    font-size: 12px;
-  }
-}
-
-.account-share-name {
-  color: #334155;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.account-share-value {
-  color: #0f172a;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.account-share-pct {
-  color: #64748b;
-  font-weight: 600;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 .accounts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
@@ -2421,10 +2375,6 @@ onMounted(() => {
 
   .token-modal-title h2 {
     font-size: 16px;
-  }
-
-  .account-share-list {
-    grid-template-columns: 1fr;
   }
 
   .accounts-grid {

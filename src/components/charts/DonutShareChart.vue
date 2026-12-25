@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
 import { escapeHtml, formatMoneyNumber, formatSharePercent } from '@/utils/zkfin2027View'
 import type { TokenChartSlice } from '@/utils/zkfin2027View'
+
+export interface DonutOtherDetail {
+  key: string
+  label: string
+  valueText: string
+  shareText: string
+}
 
 const props = withDefaults(defineProps<{
   slices: TokenChartSlice[]
@@ -15,6 +22,8 @@ const props = withDefaults(defineProps<{
   emptyText?: string
   height?: string
   compact?: boolean
+  hideCenter?: boolean
+  otherDetails?: DonutOtherDetail[]
 }>(), {
   legendTitle: '价值分布',
   legendNote: 'Top 8 与「其他」',
@@ -22,7 +31,18 @@ const props = withDefaults(defineProps<{
   emptyText: '暂无可视化数据',
   height: '240px',
   compact: false,
+  hideCenter: false,
+  otherDetails: () => [],
 })
+
+const showOther = ref(false)
+const hasOtherDetails = computed(() => (
+  props.otherDetails.length > 0 && props.slices.some((slice) => slice.name === '其他')
+))
+
+function isOtherSlice(slice: TokenChartSlice): boolean {
+  return slice.name === '其他' && hasOtherDetails.value
+}
 
 const chartOption = computed<EChartsOption>(() => ({
   color: props.slices.map((slice) => slice.color),
@@ -65,7 +85,7 @@ const chartOption = computed<EChartsOption>(() => ({
     <div class="chart-wrap">
       <template v-if="slices.length > 0">
         <EChartPanel :option="chartOption" :height="height" />
-        <div class="chart-center" aria-hidden="true">
+        <div v-if="!hideCenter" class="chart-center" aria-hidden="true">
           <span>{{ centerLabel }}</span>
           <strong>{{ centerValue }}</strong>
         </div>
@@ -87,7 +107,26 @@ const chartOption = computed<EChartsOption>(() => ({
           <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
           <span class="legend-name">{{ slice.name }}</span>
           <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
-          <span class="legend-share">{{ formatSharePercent(slice.share) }}</span>
+          <span class="legend-share">
+            {{ formatSharePercent(slice.share) }}
+            <button
+              v-if="isOtherSlice(slice)"
+              type="button"
+              class="other-toggle-btn"
+              :aria-expanded="showOther ? 'true' : 'false'"
+              :aria-label="showOther ? '收起其他账号' : '展开其他账号'"
+              @click="showOther = !showOther"
+            >
+              {{ showOther ? '收起' : '展开' }}
+            </button>
+          </span>
+        </li>
+      </ul>
+      <ul v-if="hasOtherDetails && showOther" class="legend-other-list" aria-label="其他账号明细">
+        <li v-for="item in otherDetails" :key="item.key">
+          <span class="legend-other-name" :title="item.label">{{ item.label }}</span>
+          <span class="legend-other-value">{{ item.valueText }}</span>
+          <span class="legend-other-share">{{ item.shareText }}</span>
         </li>
       </ul>
     </div>
@@ -215,6 +254,67 @@ const chartOption = computed<EChartsOption>(() => ({
 .legend-share {
   grid-area: share;
   align-self: center;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: #64748b;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.other-toggle-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2563eb;
+  font-size: 11px;
+  line-height: 1.2;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.legend-other-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dbe6f4;
+  border-radius: 9px;
+  background: #f8fbff;
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 56px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+}
+
+.legend-other-name {
+  color: #334155;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-other-value {
+  color: #0f172a;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.legend-other-share {
   color: #64748b;
   text-align: right;
   font-variant-numeric: tabular-nums;
