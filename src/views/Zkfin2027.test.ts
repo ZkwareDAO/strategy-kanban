@@ -244,11 +244,33 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(legendItems[0].text()).toContain('28.89%')
     expect(legendItems[8].text()).toContain('其他')
     expect(legendItems[8].text()).toContain('41,148.92')
+
+    // 合计卡常显；34 行明细默认折叠
+    const totalCard = wrapper.find('.composition-total')
+    expect(totalCard.text()).toContain('合计 U')
+    expect(totalCard.text()).toContain('总资产')
+    expect(totalCard.find('[data-metric="composition-total"]').text()).toBe('1,103,924.34')
+    expect(totalCard.text()).toContain('占比 100.00%')
+    expect(totalCard.text()).toContain('USDT 口径即价值 U')
+    const tokenDetails = wrapper.find('details.token-details')
+    expect(tokenDetails.exists()).toBe(true)
+    expect(tokenDetails.attributes('open')).toBeUndefined()
+    expect(tokenDetails.find('summary').text()).toContain('分代币明细（34 项）')
+    expect(tokenDetails.find('summary').text()).toContain('点击展开 / 收起')
+    expect(tokenDetails.find('.token-table').exists()).toBe(true)
   })
 
-  it('分代币表默认价值降序、可切换、含 0 值，合计行=总资产且占比 100%', async () => {
+  it('分代币表默认折叠、可展开；价值降序可切换、含 0 值，合计行=总资产且占比 100%', async () => {
     mockReady()
     const wrapper = await mountPage()
+    const details = wrapper.find('details.token-details')
+    expect(details.attributes('open')).toBeUndefined()
+    await details.find('summary').trigger('click')
+    if (!(details.element as HTMLDetailsElement).open) {
+      ;(details.element as HTMLDetailsElement).open = true
+    }
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
     const rows = () => wrapper.findAll('.token-table tbody tr')
     expect(rows()).toHaveLength(34)
 
@@ -435,6 +457,9 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('—')
     expect(wrapper.find('[data-metric="liabilities-total"]').text()).toBe('—')
+    expect(wrapper.find('[data-metric="composition-total"]').text()).toBe('—')
+    expect(wrapper.find('.composition-total').text()).toContain('占比 —')
+    expect(wrapper.find('details.token-details summary').text()).toContain('分代币明细（0 项）')
     expect(wrapper.text()).toContain('暂无可视化数据')
     expect(wrapper.text()).toContain('暂无代币明细')
     expect(wrapper.text()).toContain('暂无负债明细')

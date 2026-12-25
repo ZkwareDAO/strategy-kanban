@@ -353,46 +353,63 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="table-wrap">
-            <table class="data-table token-table">
-              <thead>
-                <tr>
-                  <th scope="col">代币</th>
-                  <th scope="col" class="num">数量</th>
-                  <th scope="col" class="num">价格 (U)</th>
-                  <th scope="col" class="num" :aria-sort="sortAria">
-                    <button type="button" class="sort-btn" :title="sortTitle" @click="toggleValueSort">
-                      价值 (U) <span class="sort-ind" aria-hidden="true">{{ sortIndicator }}</span>
-                    </button>
-                  </th>
-                  <th scope="col" class="num">占比</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="sortedTokenRows.length === 0">
-                  <td colspan="5" class="empty-cell">暂无代币明细</td>
-                </tr>
-                <tr v-for="(row, index) in sortedTokenRows" :key="`${row.token}-${index}`">
-                  <td class="token-cell">{{ show(row.token) }}</td>
-                  <td class="num">{{ show(row.quantity) }}</td>
-                  <td class="num">{{ show(row.priceU) }}</td>
-                  <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
-                  <td class="num">{{ formatSharePercent(row.share) }}</td>
-                </tr>
-              </tbody>
-              <tfoot>
-                <tr class="total-row">
-                  <th scope="row">合计</th>
-                  <td class="num">—</td>
-                  <td class="num">—</td>
-                  <td class="num value-cell" data-metric="token-total">
-                    {{ formatMoneyText(report.totals.totalAssetsU) }}
-                  </td>
-                  <td class="num">{{ tokenTotalShare }}</td>
-                </tr>
-              </tfoot>
-            </table>
+          <div class="composition-total">
+            <div class="composition-total-main">
+              <span class="composition-total-label">合计 U · 总资产</span>
+              <strong data-metric="composition-total">{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
+            </div>
+            <div class="composition-total-meta">
+              <span class="composition-total-share">占比 {{ tokenTotalShare }}</span>
+              <span class="composition-total-note">USDT 口径即价值 U，明细可展开查看</span>
+            </div>
           </div>
+
+          <details class="token-details">
+            <summary>
+              <span>分代币明细（{{ tokens.length }} 项）</span>
+              <span class="summary-hint">点击展开 / 收起</span>
+            </summary>
+            <div class="table-wrap details-table-wrap">
+              <table class="data-table token-table">
+                <thead>
+                  <tr>
+                    <th scope="col">代币</th>
+                    <th scope="col" class="num">数量</th>
+                    <th scope="col" class="num">价格 (U)</th>
+                    <th scope="col" class="num" :aria-sort="sortAria">
+                      <button type="button" class="sort-btn" :title="sortTitle" @click="toggleValueSort">
+                        价值 (U) <span class="sort-ind" aria-hidden="true">{{ sortIndicator }}</span>
+                      </button>
+                    </th>
+                    <th scope="col" class="num">占比</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="sortedTokenRows.length === 0">
+                    <td colspan="5" class="empty-cell">暂无代币明细</td>
+                  </tr>
+                  <tr v-for="(row, index) in sortedTokenRows" :key="`${row.token}-${index}`">
+                    <td class="token-cell">{{ show(row.token) }}</td>
+                    <td class="num">{{ show(row.quantity) }}</td>
+                    <td class="num">{{ show(row.priceU) }}</td>
+                    <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
+                    <td class="num">{{ formatSharePercent(row.share) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr class="total-row">
+                    <th scope="row">合计</th>
+                    <td class="num">—</td>
+                    <td class="num">—</td>
+                    <td class="num value-cell" data-metric="token-total">
+                      {{ formatMoneyText(report.totals.totalAssetsU) }}
+                    </td>
+                    <td class="num">{{ tokenTotalShare }}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </details>
         </section>
 
         <section class="panel liabilities-panel" aria-label="负债">
@@ -1075,6 +1092,67 @@ onMounted(() => {
   }
 }
 
+.composition-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 13px 16px;
+  margin: 2px 0 14px;
+  border: 1px solid #dbe6f4;
+  border-left: 3px solid #257de0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #f7fbff, #fbfdff);
+}
+
+.composition-total-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+
+  strong {
+    color: #0f172a;
+    font-size: 24px;
+    font-weight: 750;
+    letter-spacing: -0.4px;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+}
+
+.composition-total-label {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.composition-total-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.composition-total-share {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.composition-total-note {
+  color: #64748b;
+  font-size: 12px;
+}
+
 .token-table {
   min-width: 560px;
 }
@@ -1237,6 +1315,7 @@ onMounted(() => {
 }
 
 .liability-details,
+.token-details,
 .report-details {
   border-top: 1px solid #eef2f7;
   padding-top: 12px;
@@ -1564,6 +1643,14 @@ onMounted(() => {
 
   .liability-total strong {
     font-size: 26px;
+  }
+
+  .composition-total {
+    padding: 12px 13px;
+  }
+
+  .composition-total-main strong {
+    font-size: 21px;
   }
 
   .legend-item {
