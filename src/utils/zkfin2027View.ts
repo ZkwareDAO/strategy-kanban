@@ -228,6 +228,93 @@ export interface AccountView {
   tokenChartHiddenCount: number
 }
 
+export interface TokenAccountHolding {
+  key: string
+  label: string
+  source: string | null
+  venue: string | null
+  account: string | null
+  address: string | null
+  quantity: string | null
+  valueU: string | null
+  value: number | null
+  share: number | null
+}
+
+export interface TokenAccountDistribution {
+  holdings: TokenAccountHolding[]
+  slices: TokenChartSlice[]
+  holderCount: number
+  total: number | null
+}
+
+/**
+ * 某代币在各账号的分布：分母为持有该代币账号的 value_u 合计；
+ * 环图取正价值账号 Top 7 + 其他，账号明细保留全部命中账号（含零价值）。
+ */
+export function buildTokenAccountDistribution(
+  accounts: Zkfin2027Account[],
+  token: string,
+  topN = 7,
+): TokenAccountDistribution {
+  const matched = accounts.flatMap((account, index) => {
+    const found = (account.tokens ?? []).find((item) => item.token === token)
+    if (!found) return []
+    return [{
+      key: `${index}-${account.source ?? ''}-${account.venue ?? ''}-${account.account ?? ''}-${account.address ?? ''}`,
+      label: accountDisplayName(account),
+      source: account.source,
+      venue: account.venue,
+      account: account.account,
+      address: account.address,
+      quantity: found.quantity,
+      valueU: found.valueU,
+      value: parseNumericText(found.valueU),
+    }]
+  })
+  const total = matched.reduce((sum, item) => sum + (item.value ?? 0), 0)
+  const holdings: TokenAccountHolding[] = matched
+    .map((item) => ({
+      ...item,
+      share: item.value !== null && total !== 0 ? item.value / total : null,
+    }))
+    .sort((a, b) => {
+      if (a.value === null && b.value === null) return 0
+      if (a.value === null) return 1
+      if (b.value === null) return -1
+      return b.value - a.value || a.label.localeCompare(b.label)
+    })
+  const positive = holdings.filter((item) => (item.value ?? 0) > 0)
+  const limit = Math.min(Math.max(1, topN), TOKEN_CHART_COLORS.length)
+  const top = positive.slice(0, limit)
+  const rest = positive.slice(limit)
+  const slices: TokenChartSlice[] = top.map((item, index) => ({
+    key: `holding-${index}-${item.key}`,
+    name: item.label,
+    fullName: item.label,
+    value: item.value as number,
+    share: (item.value as number) / total,
+    color: TOKEN_CHART_COLORS[index],
+  }))
+  const otherValue = rest.reduce((sum, item) => sum + (item.value ?? 0), 0)
+  if (otherValue > 0) {
+    slices.push({
+      key: 'holding-other',
+      name: '其他',
+      fullName: `其他 ${rest.length} 个账号`,
+      value: otherValue,
+      share: otherValue / total,
+      color: OTHER_SLICE_COLOR,
+    })
+  }
+  return {
+    holdings,
+    slices,
+    holderCount: holdings.length,
+    total: matched.length > 0 ? total : null,
+  }
+}
+
 export interface AccountTokenChart {
   slices: TokenChartSlice[]
   hiddenCount: number

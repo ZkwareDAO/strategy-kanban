@@ -487,6 +487,10 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(detail.text()).toContain('+1.45448512')
     expect(detail.text()).toContain('+29.09%')
     expect(detail.text()).toContain('相对 2026-12-23')
+    const noAccounts = detail.find('.token-account-distribution')
+    expect(noAccounts.text()).toContain('账号分布 / 各账号占比')
+    expect(noAccounts.text()).toContain('持有账号 0 个')
+    expect(noAccounts.text()).toContain('无账号分布数据')
 
     const historyChart = wrapper.findAllComponents({ name: 'EChartPanel' }).find((chart) => {
       const option = chart.props('option') as { series?: Array<{ type?: string }> }
@@ -505,6 +509,105 @@ describe('Zkfin2027 页面 r3 排版', () => {
     await btcRow.trigger('click')
     expect(wrapper.find('.token-detail-panel').exists()).toBe(false)
     expect(btcRow.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('弹窗展示该代币各账号占比与数量/价值，占比合计 100%', async () => {
+    mockReady(makeReport((raw) => {
+      const btc = raw.totals.tokens.find((item) => item.token === 'btc')!
+      btc.quantity = '10'
+      btc.price_u = '100'
+      btc.value_u = '1000.00'
+      raw.accounts = [
+        {
+          source: 'cex',
+          venue: 'binance',
+          account: 'main',
+          address: null,
+          total_u: '600.00',
+          tokens: [{ token: 'btc', quantity: '6.0', price_u: '100', value_u: '600.00' }],
+        },
+        {
+          source: 'chain',
+          venue: 'ethereum',
+          account: 'eth_wallet_main',
+          address: '0xabc',
+          total_u: '300.00',
+          tokens: [{ token: 'btc', quantity: '3.0', price_u: '100', value_u: '300.00' }],
+        },
+        {
+          source: 'chain',
+          venue: 'unichain',
+          account: 'unichain_wallet',
+          address: '0xdef',
+          total_u: '100.00',
+          tokens: [{ token: 'btc', quantity: '1.0', price_u: '100', value_u: '100.00' }],
+        },
+        {
+          source: 'bank',
+          venue: 'bank_assets',
+          account: 'zero',
+          address: null,
+          total_u: '0.00',
+          tokens: [{ token: 'btc', quantity: '0', price_u: '100', value_u: '0.00' }],
+        },
+        {
+          source: 'bank',
+          venue: 'bank_assets',
+          account: 'other',
+          address: null,
+          total_u: '50.00',
+          tokens: [{ token: 'eth', quantity: '1', price_u: '50', value_u: '50.00' }],
+        },
+      ]
+    }))
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const section = wrapper.find('.token-account-distribution')
+    expect(section.exists()).toBe(true)
+    expect(section.text()).toContain('账号分布 / 各账号占比')
+    expect(section.text()).toContain('持有账号 4 个')
+    const items = section.findAll('.token-account-list li')
+    expect(items).toHaveLength(4)
+    expect(items[0].text()).toContain('cex / binance / main')
+    expect(items[0].text()).toContain('数量 6.0')
+    expect(items[0].text()).toContain('600.00 U')
+    expect(items[0].text()).toContain('60.00%')
+    expect(items[1].text()).toContain('chain / ethereum / eth_wallet_main')
+    expect(items[1].text()).toContain('300.00 U')
+    expect(items[1].text()).toContain('30.00%')
+    expect(items[2].text()).toContain('chain / unichain / unichain_wallet')
+    expect(items[2].text()).toContain('100.00 U')
+    expect(items[2].text()).toContain('10.00%')
+    expect(items[3].text()).toContain('bank / bank_assets / zero')
+    expect(items[3].text()).toContain('0.00 U')
+    expect(items[3].text()).toContain('0.00%')
+    expect(section.text()).not.toContain('bank / bank_assets / other')
+    expect(section.find('.chart-center').text()).toContain('代币合计 (U)')
+    expect(section.find('.chart-center').text()).toContain('1,000.00')
+    expect(section.findAll('.legend-item')).toHaveLength(3)
+
+    const accountChart = wrapper.findAllComponents({ name: 'EChartPanel' }).find((chart) =>
+      Boolean(chart.element.closest('.token-account-distribution')),
+    )
+    expect(accountChart).toBeTruthy()
+    const option = accountChart!.props('option') as {
+      series: Array<{ type: string; data: Array<{ name: string; value: number }> }>
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    expect(option.series[0].type).toBe('pie')
+    expect(option.series[0].data).toEqual([
+      { name: 'cex / binance / main', value: 600 },
+      { name: 'chain / ethereum / eth_wallet_main', value: 300 },
+      { name: 'chain / unichain / unichain_wallet', value: 100 },
+    ])
+    const tooltip = option.tooltip.formatter({ dataIndex: 0 })
+    expect(tooltip).toContain('cex / binance / main')
+    expect(tooltip).toContain('价值 U：600.00')
+    expect(tooltip).toContain('占比：60.00%')
   })
 
   it('代币变化弹窗支持关闭按钮 / Esc / 遮罩关闭', async () => {

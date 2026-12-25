@@ -13,6 +13,7 @@ import {
   buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
+  buildTokenAccountDistribution,
   buildTokenHistoryDetail,
   buildTokenShareRows,
   escapeHtml,
@@ -111,6 +112,12 @@ const tokenHistorySeries = computed(() => {
 const tokenHistoryChartAvailable = computed(() => (
   tokenHistorySeries.value.filter((point) => point.quantity !== null).length >= 2
 ))
+const tokenAccountDistribution = computed(() => {
+  if (!expandedToken.value || !report.value) {
+    return { holdings: [], slices: [], holderCount: 0, total: null }
+  }
+  return buildTokenAccountDistribution(report.value.accounts ?? [], expandedToken.value)
+})
 const tokenHistoryOption = computed<EChartsOption>(() => ({
   grid: { left: 8, right: 12, top: 14, bottom: 24 },
   xAxis: {
@@ -1002,6 +1009,36 @@ onMounted(() => {
               <p v-else class="change-empty">暂无历史对比</p>
             </div>
           </div>
+          <section class="token-account-distribution" aria-label="账号分布">
+            <div class="token-account-head">
+              <span class="token-chart-label">账号分布 / 各账号占比</span>
+              <span class="token-account-count">持有账号 {{ tokenAccountDistribution.holderCount }} 个</span>
+            </div>
+            <template v-if="tokenAccountDistribution.holderCount === 0">
+              <p class="change-empty">无账号分布数据</p>
+            </template>
+            <template v-else>
+              <DonutShareChart
+                :slices="tokenAccountDistribution.slices"
+                center-label="代币合计 (U)"
+                :center-value="formatMoneyText(expandedTokenRow.valueU)"
+                legend-title="账号占比"
+                legend-note="Top 7 与「其他」"
+                value-label="价值 U"
+                empty-text="暂无可视化数据"
+                height="200px"
+                compact
+              />
+              <ul class="token-account-list">
+                <li v-for="holding in tokenAccountDistribution.holdings" :key="holding.key">
+                  <span class="token-account-name">{{ holding.label }}</span>
+                  <span class="token-account-qty">数量 {{ show(holding.quantity) }}</span>
+                  <span class="token-account-value">{{ formatMoneyText(holding.valueU) }} U</span>
+                  <span class="token-account-share">{{ formatSharePercent(holding.share) }}</span>
+                </li>
+              </ul>
+            </template>
+          </section>
         </template>
         <p v-else class="change-empty">暂无历史对比</p>
       </div>
@@ -1571,6 +1608,73 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.token-account-distribution {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #eef2f7;
+}
+
+.token-account-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.token-account-count {
+  color: #64748b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.token-account-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto 56px;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: #f8fafc;
+    font-size: 12px;
+  }
+}
+
+.token-account-name {
+  color: #334155;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.token-account-qty {
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.token-account-value {
+  color: #0f172a;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.token-account-share {
+  color: #64748b;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .change-block {
@@ -2284,6 +2388,26 @@ onMounted(() => {
 
   .token-change-grid {
     grid-template-columns: 1fr;
+  }
+
+  .token-account-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .token-account-share {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .token-account-qty {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .token-account-value {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
   }
 
   .token-modal-backdrop {

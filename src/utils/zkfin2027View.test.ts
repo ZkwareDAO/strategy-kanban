@@ -4,6 +4,7 @@ import {
   buildAccountChartSlices,
   buildAccountTokenChart,
   buildAccountViews,
+  buildTokenAccountDistribution,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
   buildTokenHistoryDetail,
@@ -266,6 +267,64 @@ describe('r5 <10U 过滤与分账号视图', () => {
     expect(chart.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
     expect(chart.slices.every((slice) => slice.value >= 10)).toBe(true)
     expect(buildAccountTokenChart([], '100')).toEqual({ slices: [], hiddenCount: 0 })
+  })
+})
+
+describe('buildTokenAccountDistribution', () => {
+  function account(index: number, value: string | null, token = 'btc'): Zkfin2027Account {
+    return {
+      source: index % 2 === 0 ? 'cex' : 'chain',
+      venue: index % 2 === 0 ? 'binance' : 'ethereum',
+      account: `acct${index}`,
+      address: index % 2 === 0 ? null : `0x${index}`,
+      totalU: value,
+      tokens: value === null ? [] : [{ token, quantity: String(index), priceU: '1', valueU: value }],
+    }
+  }
+
+  it('按账号汇总 token 数量/价值/占比，分母为命中账号 value_u 合计', () => {
+    const accounts = [
+      account(0, '300.00'),
+      account(1, '100.00'),
+      account(2, '600.00'),
+      account(3, '50.00', 'eth'),
+    ]
+    const dist = buildTokenAccountDistribution(accounts, 'btc')
+    expect(dist.holderCount).toBe(3)
+    expect(dist.total).toBe(1000)
+    expect(dist.holdings.map((item) => item.label)).toEqual([
+      'cex / binance / acct2',
+      'cex / binance / acct0',
+      'chain / ethereum / acct1',
+    ])
+    expect(dist.holdings[0]).toMatchObject({ quantity: '2', valueU: '600.00', value: 600, share: 0.6 })
+    expect(dist.holdings[1]).toMatchObject({ quantity: '0', valueU: '300.00', value: 300, share: 0.3 })
+    expect(dist.holdings[2].share).toBeCloseTo(0.1, 8)
+    expect(dist.slices).toHaveLength(3)
+    expect(dist.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
+  })
+
+  it('账号超过 7 个时环图 Top7 + 其他，零价值账号只进明细不进图', () => {
+    const accounts = Array.from({ length: 9 }, (_, index) => account(index, String((9 - index) * 100)))
+    accounts.push(account(20, '0.00'))
+    const dist = buildTokenAccountDistribution(accounts, 'btc')
+    expect(dist.holderCount).toBe(10)
+    expect(dist.holdings).toHaveLength(10)
+    expect(dist.slices).toHaveLength(8)
+    expect(dist.slices.slice(0, 7).map((slice) => slice.name)).toEqual([
+      'cex / binance / acct0', 'chain / ethereum / acct1', 'cex / binance / acct2',
+      'chain / ethereum / acct3', 'cex / binance / acct4', 'chain / ethereum / acct5',
+      'cex / binance / acct6',
+    ])
+    expect(dist.slices[7]).toMatchObject({ name: '其他', fullName: '其他 2 个账号', value: 300, color: OTHER_SLICE_COLOR })
+    expect(dist.holdings.at(-1)).toMatchObject({ value: 0, share: 0 })
+    expect(dist.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
+  })
+
+  it('无账号命中 / accounts 为空时返回空分布', () => {
+    expect(buildTokenAccountDistribution([], 'btc')).toEqual({ holdings: [], slices: [], holderCount: 0, total: null })
+    const dist = buildTokenAccountDistribution([account(0, '100.00', 'eth')], 'btc')
+    expect(dist).toEqual({ holdings: [], slices: [], holderCount: 0, total: null })
   })
 })
 
