@@ -6,14 +6,17 @@ import StrategyCard from '@/components/dashboard/StrategyCard.vue'
 import ReplayCard from '@/components/dashboard/ReplayCard.vue'
 import DiscoveryCard from '@/components/dashboard/DiscoveryCard.vue'
 import ZkfinCard from '@/components/dashboard/ZkfinCard.vue'
+import Zkfin2027Card from '@/components/dashboard/Zkfin2027Card.vue'
 import {
   getLatestHomeDay,
   loadHomeCard,
   loadHomeDashboard,
   probeHomeCatalogs,
   resolveHomeDefaultDate,
+  type DashboardCard,
   type HomeDashboardCards,
 } from '@/services/dailyDashboard'
+import { loadZkfin2027Card, type Zkfin2027CardData } from '@/services/zkfin2027Card'
 import { dataRepository } from '@/data'
 import { datasourceConfig } from '@/data/config'
 import { zkfinRepository } from '@/data/repository/zkfinRepository'
@@ -34,9 +37,14 @@ function loadingCards(): HomeDashboardCards {
   }
 }
 
+function loadingZkfin2027Card(): DashboardCard<Zkfin2027CardData> {
+  return { status: 'loading', hasData: false, data: null }
+}
+
 const selectedDate = ref('')
 const latestAvailable = ref('')
 const cards = ref<HomeDashboardCards>(loadingCards())
+const zkfin2027Card = ref<DashboardCard<Zkfin2027CardData>>(loadingZkfin2027Card())
 let requestSequence = 0
 
 const allEmpty = computed(() => {
@@ -48,9 +56,10 @@ const showLatestHint = computed(() =>
   allEmpty.value && !!latestAvailable.value && latestAvailable.value !== selectedDate.value,
 )
 
-// 只有 CardShell 实际渲染的卡（非 ready 的骨架/错误或有数据）才占布局位置。
+// 只有 CardShell 实际渲染的卡（非 ready 的骨架/错误或有数据）才占布局位置；
+// zkfin2027 卡始终渲染（含空态/错误占位），单独加 1。
 const visibleCardCount = computed(() =>
-  Object.values(cards.value).filter((card) => card.status !== 'ready' || card.hasData).length,
+  Object.values(cards.value).filter((card) => card.status !== 'ready' || card.hasData).length + 1,
 )
 
 const latestAvailableIso = computed(() => latestAvailable.value
@@ -71,15 +80,26 @@ async function loadAll(showSkeleton: boolean, clearCache = false) {
     dataRepository.clearCache()
     if (datasourceConfig.features.zkfin) zkfinRepository.clearCache()
   }
-  if (showSkeleton) cards.value = loadingCards()
+  if (showSkeleton) {
+    cards.value = loadingCards()
+    zkfin2027Card.value = loadingZkfin2027Card()
+  }
   const sequence = ++requestSequence
   const day = selectedDate.value
-  await loadHomeDashboard(day, undefined, (kind, card) => {
-    // 每张卡 settle 即写回；快速切日期时旧卡不能覆盖新日期。
+  const zkfin2027Promise = loadZkfin2027Card(day).then((card) => {
     if (sequence === requestSequence && day === selectedDate.value) {
-      Object.assign(cards.value, { [kind]: card })
+      zkfin2027Card.value = card
     }
   })
+  await Promise.all([
+    loadHomeDashboard(day, undefined, (kind, card) => {
+      // 每张卡 settle 即写回；快速切日期时旧卡不能覆盖新日期。
+      if (sequence === requestSequence && day === selectedDate.value) {
+        Object.assign(cards.value, { [kind]: card })
+      }
+    }),
+    zkfin2027Promise,
+  ])
 }
 
 function changeDate(date: string) {
@@ -96,6 +116,14 @@ function retry(kind: keyof HomeDashboardCards) {
   const day = selectedDate.value
   void loadHomeCard(kind, day).then((next) => {
     if (day === selectedDate.value) Object.assign(cards.value, { [kind]: next })
+  })
+}
+
+function retryZkfin2027() {
+  zkfin2027Card.value = loadingZkfin2027Card()
+  const day = selectedDate.value
+  void loadZkfin2027Card(day).then((next) => {
+    if (day === selectedDate.value) zkfin2027Card.value = next
   })
 }
 
@@ -173,13 +201,14 @@ onMounted(async () => {
     <section
       v-if="visibleCardCount > 0"
       class="card-grid"
-      :class="{ 'card-grid--one': visibleCardCount === 1, 'card-grid--odd': visibleCardCount === 3 }"
+      :class="{ 'card-grid--one': visibleCardCount === 1, 'card-grid--odd': visibleCardCount > 1 && visibleCardCount % 2 === 1 }"
       aria-label="当日数据卡片"
     >
       <StrategyCard :card="cards.strategy" :day="selectedDate" @retry="retry('strategy')" />
       <ReplayCard :card="cards.replay" :day="selectedDate" @retry="retry('replay')" />
       <DiscoveryCard :card="cards.discovery" :day="selectedDate" @retry="retry('discovery')" />
       <ZkfinCard :card="cards.zkfin" :day="selectedDate" @retry="retry('zkfin')" />
+      <Zkfin2027Card :card="zkfin2027Card" :day="selectedDate" @retry="retryZkfin2027" />
     </section>
 
     <section v-if="allEmpty" class="whole-empty">
