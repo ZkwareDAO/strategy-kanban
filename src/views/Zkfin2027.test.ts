@@ -349,9 +349,52 @@ describe('Zkfin2027 页面 r3 排版', () => {
     }))
     const wrapper = await mountPage()
     const panel = wrapper.find('.accounts-panel')
+    const accountsDetails = panel.find('details.accounts-details')
+    expect(accountsDetails.exists()).toBe(true)
+    expect(accountsDetails.attributes('open')).toBeUndefined()
+    expect(accountsDetails.find('summary').text()).toContain(
+      '分账号占比图与明细（3 个账号 · 合计 1,103,924.34 U）',
+    )
+    await accountsDetails.find('summary').trigger('click')
+    if (!(accountsDetails.element as HTMLDetailsElement).open) {
+      ;(accountsDetails.element as HTMLDetailsElement).open = true
+    }
+    expect((accountsDetails.element as HTMLDetailsElement).open).toBe(true)
+
+    const charts = wrapper.findAllComponents({ name: 'EChartPanel' })
+    const accountChart = charts.find((chart) => {
+      const option = chart.props('option') as { series?: Array<{ type?: string }> }
+      return option?.series?.[0]?.type === 'bar'
+    })
+    expect(accountChart).toBeTruthy()
+    const accountOption = accountChart!.props('option') as {
+      series: Array<{ data: number[] }>
+      yAxis: { data: string[] }
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    expect(accountOption.series[0].data).toEqual([1000, 600, 0])
+    expect(accountOption.yAxis.data).toEqual([
+      'chain / ethereum / wallet',
+      'cex / binance / spot-main',
+      'bank / empty-account',
+    ])
+    const accountTooltip = accountOption.tooltip.formatter({ dataIndex: 0 })
+    expect(accountTooltip).toContain('chain / ethereum / wallet')
+    expect(accountTooltip).toContain('小计 U：1,000.00')
+    expect(accountTooltip).toContain('占比：0.09%')
+
+    const shareRows = panel.findAll('.account-share-list li')
+    expect(shareRows).toHaveLength(3)
+    expect(shareRows[0].text()).toContain('chain / ethereum / wallet')
+    expect(shareRows[0].text()).toContain('1,000.00')
+    expect(shareRows[0].text()).toContain('0.09%')
+    expect(shareRows[1].text()).toContain('0.05%')
+    expect(shareRows[2].text()).toContain('0.00%')
+
     const cards = panel.findAll('.account-card')
     expect(cards).toHaveLength(3)
     expect(cards.map((card) => card.find('.account-name').text())).toEqual(['wallet', 'spot-main', 'empty-account'])
+    expect(cards[1].text()).toContain('小计 U · 占比 0.05%')
     expect(cards[0].text()).toContain('chain')
     expect(cards[0].text()).toContain('ethereum')
     expect(cards[0].text()).toContain('0x1234567890abcdef')
@@ -408,6 +451,8 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(repository.getReport).toHaveBeenCalledWith('2026-12-23')
     const detail = wrapper.find('.token-detail-panel')
     expect(detail.exists()).toBe(true)
+    expect(detail.attributes('role')).toBe('dialog')
+    expect(detail.attributes('aria-modal')).toBe('true')
     expect(detail.text()).toContain('昨日余额变化')
     expect(detail.text()).toContain('+0.45448512')
     expect(detail.text()).toContain('+7.57%')
@@ -419,9 +464,48 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(detail.text()).toContain('+29.09%')
     expect(detail.text()).toContain('相对 2026-12-23')
 
+    const historyChart = wrapper.findAllComponents({ name: 'EChartPanel' }).find((chart) => {
+      const option = chart.props('option') as { series?: Array<{ type?: string }> }
+      return option?.series?.[0]?.type === 'line'
+    })
+    expect(historyChart).toBeTruthy()
+    const historyOption = historyChart!.props('option') as {
+      series: Array<{ data: Array<number | null> }>
+      xAxis: { data: string[] }
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    expect(historyOption.series[0].data).toEqual([5, 6, 6.45448512])
+    expect(historyOption.xAxis.data).toEqual(['12-23', '12-24', '12-25'])
+    expect(historyOption.tooltip.formatter({ dataIndex: 0 })).toContain('2026-12-23')
+
     await btcRow.trigger('click')
     expect(wrapper.find('.token-detail-panel').exists()).toBe(false)
     expect(btcRow.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('代币变化弹窗支持关闭按钮 / Esc / 遮罩关闭', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    await wrapper.find('.modal-close').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await wrapper.find('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await wrapper.find('.token-modal-backdrop').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('代币行支持键盘 Enter/Space 展开与收起（aria-expanded）', async () => {
@@ -486,6 +570,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const detail = wrapper.find('.token-detail-panel')
     expect(detail.text()).toContain('仅 1 日可用')
     expect(detail.text()).toContain('暂无历史对比')
+    expect(detail.find('.token-modal-chart').text()).toContain('暂无历史对比')
   })
 
   it('负债先总后明细：拆分 281,270.41 / 71,461.41 与占比，明细默认折叠可展开 23 项', async () => {

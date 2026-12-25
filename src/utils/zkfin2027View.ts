@@ -220,13 +220,27 @@ export interface AccountView {
   address: string | null
   totalU: string | null
   total: number | null
+  share: number | null
   tokenRows: TokenShareRow[]
   visibleTokens: TokenShareRow[]
   hiddenTokenCount: number
 }
 
-/** 分账号视图：账号按 total_u 降序（缺失置后），账号内代币价值降序并套用 <10U 过滤。 */
-export function buildAccountViews(accounts: Zkfin2027Account[]): AccountView[] {
+export function accountDisplayName(account: Pick<AccountView, 'source' | 'venue' | 'account'>): string {
+  const parts = [account.source, account.venue, account.account].filter(Boolean)
+  return parts.length > 0 ? parts.join(' / ') : '—'
+}
+
+/** 分账号视图：账号按 total_u 降序（缺失置后），占比以总资产为分母，账号内代币价值降序并套用 <10U 过滤。 */
+export function buildAccountViews(
+  accounts: Zkfin2027Account[],
+  totalAssetsRaw: string | null = null,
+): AccountView[] {
+  const totalAssets = parseNumericText(totalAssetsRaw)
+  const fallbackSum = accounts.reduce((sum, account) => sum + (parseNumericText(account.totalU) ?? 0), 0)
+  const denominator = totalAssets !== null && totalAssets > 0
+    ? totalAssets
+    : (fallbackSum > 0 ? fallbackSum : null)
   const views = accounts.map((account, index) => {
     const { rows } = buildTokenShareRows(account.tokens, account.totalU)
     const sorted = [...rows].sort((a, b) => {
@@ -236,6 +250,7 @@ export function buildAccountViews(accounts: Zkfin2027Account[]): AccountView[] {
       return b.value - a.value
     })
     const { visible, hiddenCount } = splitRowsByMinValue(sorted)
+    const total = parseNumericText(account.totalU)
     return {
       key: `${index}-${account.source ?? ''}-${account.venue ?? ''}-${account.account ?? ''}-${account.address ?? ''}`,
       source: account.source,
@@ -243,7 +258,8 @@ export function buildAccountViews(accounts: Zkfin2027Account[]): AccountView[] {
       account: account.account,
       address: account.address,
       totalU: account.totalU,
-      total: parseNumericText(account.totalU),
+      total,
+      share: total !== null && denominator !== null ? total / denominator : null,
       tokenRows: sorted,
       visibleTokens: visible,
       hiddenTokenCount: hiddenCount,
@@ -297,6 +313,11 @@ export function computeQuantityChange(
 }
 
 const quantityFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 })
+
+export function formatQuantityValue(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—'
+  return quantityFormatter.format(value)
+}
 
 export function formatQuantitySigned(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—'

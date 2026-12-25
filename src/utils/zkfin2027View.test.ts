@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  accountDisplayName,
   buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
@@ -9,6 +10,7 @@ import {
   escapeHtml,
   formatMoneyText,
   formatQuantitySigned,
+  formatQuantityValue,
   formatSharePercent,
   liabilityKindLabel,
   selectHistoryDates,
@@ -192,13 +194,17 @@ describe('r5 <10U 过滤与分账号视图', () => {
         tokens: [],
       },
     ]
-    const views = buildAccountViews(accounts)
+    const views = buildAccountViews(accounts, '250.00')
     expect(views.map((view) => view.account)).toEqual(['big', 'small', 'empty'])
-    expect(views[0]).toMatchObject({ total: 200, hiddenTokenCount: 0 })
+    expect(views[0]).toMatchObject({ total: 200, share: 0.8, hiddenTokenCount: 0 })
     expect(views[0].visibleTokens.map((row) => row.token)).toEqual(['usdt', 'usdc'])
-    expect(views[1]).toMatchObject({ total: 50, hiddenTokenCount: 2 })
+    expect(views[1]).toMatchObject({ total: 50, share: 0.2, hiddenTokenCount: 2 })
     expect(views[1].visibleTokens.map((row) => row.token)).toEqual(['eth'])
-    expect(views[2]).toMatchObject({ total: null, visibleTokens: [], hiddenTokenCount: 0 })
+    expect(views[2]).toMatchObject({ total: null, share: null, visibleTokens: [], hiddenTokenCount: 0 })
+    expect(accountDisplayName(accounts[0])).toBe('cex / binance / small')
+    expect(accountDisplayName(accounts[2])).toBe('bank / empty')
+    expect(formatQuantityValue(6.45448512)).toBe('6.45448512')
+    expect(formatQuantityValue(null)).toBe('—')
   })
 })
 
