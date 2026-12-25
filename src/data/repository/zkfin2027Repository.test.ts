@@ -4,8 +4,9 @@ import { Zkfin2027Repository } from './zkfin2027Repository'
 
 function fakeClient(value: unknown, status: 'ok' | 'missing' | 'error' = 'ok') {
   const fetchJsonWithStatus = vi.fn(async () => ({ value, status }))
-  const client = { fetchJsonWithStatus } as unknown as HttpClient
-  return { client, fetchJsonWithStatus }
+  const clearCache = vi.fn()
+  const client = { fetchJsonWithStatus, clearCache } as unknown as HttpClient
+  return { client, fetchJsonWithStatus, clearCache }
 }
 
 describe('Zkfin2027Repository', () => {
@@ -53,5 +54,12 @@ describe('Zkfin2027Repository', () => {
     const repository = new Zkfin2027Repository('/zkfin2027-data', client)
     expect(await repository.getReport('../../etc/passwd')).toEqual({ value: null, status: 'missing' })
     expect(fetchJsonWithStatus).not.toHaveBeenCalled()
+  })
+
+  it('clearCache 清空底层 HTTP 缓存', () => {
+    const { client, clearCache } = fakeClient({})
+    const repository = new Zkfin2027Repository('/zkfin2027-data', client)
+    repository.clearCache()
+    expect(clearCache).toHaveBeenCalledTimes(1)
   })
 })

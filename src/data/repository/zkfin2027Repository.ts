@@ -28,6 +28,11 @@ export class Zkfin2027Repository {
     return joinUrl(this.baseUrl, relativePath)
   }
 
+  /** 清空共享 HTTP 缓存；页面刷新/自动检查更新前调用，避免读到会话内缓存的旧报告。 */
+  clearCache(): void {
+    this.client.clearCache()
+  }
+
   async getIndex(): Promise<JsonFetchResult<Zkfin2027Index>> {
     const result = await this.client.fetchJsonWithStatus<unknown>(this.url('index.json'))
     if (result.status !== 'ok') return { value: null, status: result.status }

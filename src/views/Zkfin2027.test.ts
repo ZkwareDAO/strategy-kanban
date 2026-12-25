@@ -6,6 +6,7 @@ import { parseZkfin2027Report } from '@/data/adapters/zkfin2027'
 const repository = vi.hoisted(() => ({
   getIndex: vi.fn(),
   getReport: vi.fn(),
+  clearCache: vi.fn(),
 }))
 
 vi.mock('@/data/repository/zkfin2027Repository', () => ({
@@ -700,6 +701,46 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('该日暂无报告')
     expect(wrapper.find('.hero').exists()).toBe(false)
+  })
+
+  it('手动刷新清缓存并原地更新为新报告数据', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
+    const updated = makeReport((raw) => {
+      raw.header.run_id = '2026-12-25T0941-new999'
+      raw.totals.total_assets_u = '950000.00'
+      raw.totals.net_assets_u = '800000.00'
+    })
+    repository.getReport.mockResolvedValue({ value: updated, status: 'ok' })
+
+    await wrapper.find('.refresh-data-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(repository.clearCache).toHaveBeenCalled()
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('950,000.00')
+    expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('800,000.00')
+    expect(wrapper.find('.top-toolbar').text()).toContain('刷新')
+  })
+
+  it('页面重新可见时自动检查更新并清缓存', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      const updated = makeReport((raw) => {
+        raw.totals.total_assets_u = '960000.00'
+      })
+      repository.getReport.mockResolvedValue({ value: updated, status: 'ok' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      await flushPromises()
+      expect(repository.clearCache).toHaveBeenCalled()
+      expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('960,000.00')
+    } finally {
+      visibilitySpy.mockRestore()
+    }
   })
 
   it('索引/报告读取错误显示重试，不抛错', async () => {

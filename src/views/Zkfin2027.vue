@@ -37,6 +37,7 @@ const selectedDate = ref('')
 
 const reportStatus = ref<LoadStatus>('idle')
 const reportError = ref('')
+const refreshing = ref(false)
 const report = ref<Zkfin2027Report | null>(null)
 const sortDirection = ref<SortDirection>('desc')
 const showFullSha = ref(false)
@@ -50,6 +51,7 @@ const historyValidDates = ref<string[]>([])
 let indexSequence = 0
 let reportSequence = 0
 let historySequence = 0
+let refreshTimer: ReturnType<typeof setInterval> | null = null
 
 const dateOptions = computed(() => [...dates.value].sort((a, b) => b.localeCompare(a)))
 const tokens = computed(() => report.value?.totals.tokens ?? [])
@@ -258,7 +260,14 @@ watch(expandedToken, async (token) => {
 })
 
 onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') document.body.style.overflow = ''
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = ''
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
+  if (refreshTimer !== null) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
 })
 
 async function loadIndex(preferredDate?: string) {
@@ -342,12 +351,67 @@ function retryReport() {
   if (selectedDate.value) void loadReport(selectedDate.value)
 }
 
+async function refreshData(manual = false) {
+  if (refreshing.value) return
+  if (!manual && (indexStatus.value === 'loading' || reportStatus.value === 'loading')) return
+  refreshing.value = true
+  try {
+    zkfin2027Repository.clearCache()
+    const currentDate = selectedDate.value
+    const indexResult = await zkfin2027Repository.getIndex().catch(() => null)
+    if (!indexResult || indexResult.status !== 'ok' || !indexResult.value || indexResult.value.dates.length === 0) {
+      if (manual) await loadIndex(currentDate || undefined)
+      return
+    }
+    dates.value = indexResult.value.dates
+    indexStatus.value = 'ready'
+    const targetDate = currentDate && dates.value.includes(currentDate)
+      ? currentDate
+      : (indexResult.value.latest || [...dates.value].sort().at(-1)!)
+    const reportResult = await zkfin2027Repository.getReport(targetDate).catch(() => null)
+    if (!reportResult || reportResult.status !== 'ok' || !reportResult.value) {
+      if (manual) await loadReport(targetDate)
+      return
+    }
+    if (targetDate !== selectedDate.value) {
+      await loadReport(targetDate)
+      return
+    }
+    const nextReport = reportResult.value
+    reportStatus.value = 'ready'
+    reportError.value = ''
+    const changed = !report.value || JSON.stringify(report.value) !== JSON.stringify(nextReport)
+    if (changed) {
+      report.value = nextReport
+      historyStatus.value = 'idle'
+      historyReports.value = {}
+      historyValidDates.value = []
+      historySequence += 1
+      if (expandedToken.value) void ensureHistoryLoaded()
+    }
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void refreshData(false)
+  }
+}
+
 function toggleValueSort() {
   sortDirection.value = sortDirection.value === 'desc' ? 'asc' : 'desc'
 }
 
 onMounted(() => {
   void loadIndex()
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+  refreshTimer = setInterval(() => {
+    void refreshData(false)
+  }, 30000)
 })
 </script>
 
@@ -378,6 +442,15 @@ onMounted(() => {
             <option v-for="date in dateOptions" :key="date" :value="date">{{ date }}</option>
           </select>
           <span v-if="reportStatus === 'loading'" class="loading-hint">读取中…</span>
+          <button
+            type="button"
+            class="refresh-data-btn"
+            :disabled="refreshing || reportStatus === 'loading' || indexStatus !== 'ready'"
+            title="重新读取最新数据（页面每 30 秒自动检查更新）"
+            @click="refreshData(true)"
+          >
+            {{ refreshing ? '刷新中…' : '刷新' }}
+          </button>
         </div>
       </div>
     </header>
@@ -1045,6 +1118,34 @@ onMounted(() => {
 .loading-hint {
   color: #64748b;
   font-size: 12px;
+}
+
+.refresh-data-btn {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #475569;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: #93c5fd;
+    color: #1d4ed8;
+    background: #f8fbff;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
 }
 
 .state-card {
