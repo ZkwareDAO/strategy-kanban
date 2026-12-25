@@ -34,8 +34,10 @@ const TOP_TOKENS: Array<[string, string, string, string]> = [
 const OTHER_TOKENS: Array<[string, string, string, string]> = [
   ['sol', '270.216092633', '61.32', '16569.65'],
   ['jlp', '3328.071684', '3.37', '11215.60'],
-  ['uni', '100', '80', '8000.00'],
-  ['doge', '20000', '0.2681835', '5363.67'],
+  ['uni', '100', '80', '7990.00'],
+  ['doge', '20000', '0.2681835', '5353.68'],
+  ['ten', '10', '1', '10.00'],
+  ['tiny', '1', '9.99', '9.99'],
 ]
 
 function rawReport() {
@@ -124,6 +126,7 @@ function rawReport() {
         },
       ],
     },
+    accounts: [] as Array<Record<string, unknown>>,
   }
 }
 
@@ -255,12 +258,12 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const tokenDetails = wrapper.find('details.token-details')
     expect(tokenDetails.exists()).toBe(true)
     expect(tokenDetails.attributes('open')).toBeUndefined()
-    expect(tokenDetails.find('summary').text()).toContain('分代币明细（34 项）')
+    expect(tokenDetails.find('summary').text()).toContain('分代币明细（36 项）')
     expect(tokenDetails.find('summary').text()).toContain('点击展开 / 收起')
     expect(tokenDetails.find('.token-table').exists()).toBe(true)
   })
 
-  it('分代币表默认折叠、可展开；价值降序可切换、含 0 值，合计行=总资产且占比 100%', async () => {
+  it('分代币表折叠可展开；<10U 行隐藏并提示数量，10.00 保留，合计行仍为总资产', async () => {
     mockReady()
     const wrapper = await mountPage()
     const details = wrapper.find('details.token-details')
@@ -272,14 +275,17 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect((details.element as HTMLDetailsElement).open).toBe(true)
 
     const rows = () => wrapper.findAll('.token-table tbody tr')
-    expect(rows()).toHaveLength(34)
+    expect(rows()).toHaveLength(13)
+    const tokensShown = rows().map((row) => row.findAll('td')[0].text())
+    expect(tokensShown).not.toContain('ada')
+    expect(tokensShown).not.toContain('tiny')
+    expect(tokensShown).toContain('ten')
+    expect(details.find('.hidden-hint').text()).toBe('已隐藏 23 项（价值 <10U）')
 
     const firstRowCells = () => rows()[0].findAll('td').map((cell) => cell.text())
     expect(firstRowCells()).toEqual(['btc', '6.45448512', '49418', '318,967.75', '28.89%'])
-
-    const zeroRow = rows().find((row) => row.findAll('td')[0].text() === 'ada')
-    expect(zeroRow?.findAll('td')[3].text()).toBe('0.00')
-    expect(zeroRow?.findAll('td')[4].text()).toBe('0.00%')
+    const tenRow = rows().find((row) => row.findAll('td')[0].text() === 'ten')
+    expect(tenRow?.findAll('td')[3].text()).toBe('10.00')
 
     const totalRow = wrapper.find('.token-table tfoot tr')
     expect(totalRow.findAll('th,td').map((cell) => cell.text())).toEqual([
@@ -289,12 +295,197 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     await wrapper.find('.sort-btn').trigger('click')
     expect(wrapper.find('.sort-btn').text()).toContain('↑')
-    expect(firstRowCells()[0]).toBe('ada')
-    expect(firstRowCells()[3]).toBe('0.00')
+    expect(firstRowCells()[0]).toBe('ten')
+    expect(firstRowCells()[3]).toBe('10.00')
+    expect(details.find('.hidden-hint').text()).toBe('已隐藏 23 项（价值 <10U）')
 
     await wrapper.find('.sort-btn').trigger('click')
     expect(firstRowCells()[0]).toBe('btc')
     expect(wrapper.find('th[aria-sort="descending"]').exists()).toBe(true)
+  })
+
+  it('report 无 accounts 时显示「数据源未提供分账号数据」占位', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const panel = wrapper.find('.accounts-panel')
+    expect(panel.text()).toContain('数据源未提供分账号数据')
+    expect(panel.findAll('.account-card')).toHaveLength(0)
+  })
+
+  it('分账号代币组成按小计降序、默认折叠，展开后应用 <10U 隐藏并提示', async () => {
+    mockReady(makeReport((raw) => {
+      raw.accounts = [
+        {
+          source: 'cex',
+          venue: 'binance',
+          account: 'spot-main',
+          address: null,
+          total_u: '600.00',
+          tokens: [
+            { token: 'eth', quantity: '1', price_u: '500', value_u: '500.00' },
+            { token: 'ada', quantity: '100', price_u: '1', value_u: '100.00' },
+            { token: 'tiny', quantity: '1', price_u: '5', value_u: '5.00' },
+          ],
+        },
+        {
+          source: 'chain',
+          venue: 'ethereum',
+          account: 'wallet',
+          address: '0x1234567890abcdef',
+          total_u: '1000.00',
+          tokens: [
+            { token: 'btc', quantity: '0.01', price_u: '100000', value_u: '1000.00' },
+          ],
+        },
+        {
+          source: 'bank',
+          venue: null,
+          account: 'empty-account',
+          address: null,
+          total_u: '0.00',
+          tokens: [],
+        },
+      ]
+    }))
+    const wrapper = await mountPage()
+    const panel = wrapper.find('.accounts-panel')
+    const cards = panel.findAll('.account-card')
+    expect(cards).toHaveLength(3)
+    expect(cards.map((card) => card.find('.account-name').text())).toEqual(['wallet', 'spot-main', 'empty-account'])
+    expect(cards[0].text()).toContain('chain')
+    expect(cards[0].text()).toContain('ethereum')
+    expect(cards[0].text()).toContain('0x1234567890abcdef')
+    expect(cards[0].text()).toContain('1,000.00')
+
+    const firstDetails = cards[0].find('details.account-details')
+    expect(firstDetails.attributes('open')).toBeUndefined()
+    expect(firstDetails.findAll('tbody tr')).toHaveLength(1)
+    expect(firstDetails.text()).toContain('btc')
+
+    const secondDetails = cards[1].find('details.account-details')
+    expect(secondDetails.text()).toContain('代币明细（3 项）')
+    expect(secondDetails.find('.hidden-hint').text()).toBe('已隐藏 1 项（价值 <10U）')
+    expect(secondDetails.findAll('tbody tr')).toHaveLength(2)
+    expect(secondDetails.text()).toContain('ada')
+    expect(secondDetails.text()).not.toContain('tiny')
+
+    const emptyDetails = cards[2].find('details.account-details')
+    expect(emptyDetails.text()).toContain('暂无代币明细')
+  })
+
+  it('点击 btc 行展开变化明细：昨日与近 7 日（仅 3 日可用），再点收起', async () => {
+    const report25 = makeReport()
+    const report24 = makeReport((raw) => {
+      raw.header.date = '2026-12-24'
+      const btc = raw.totals.tokens.find((token) => token.token === 'btc')!
+      btc.quantity = '6.0'
+      btc.value_u = '300000.00'
+    })
+    const report23 = makeReport((raw) => {
+      raw.header.date = '2026-12-23'
+      const btc = raw.totals.tokens.find((token) => token.token === 'btc')!
+      btc.quantity = '5.0'
+      btc.value_u = '250000.00'
+    })
+    repository.getIndex.mockResolvedValue({
+      value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
+      status: 'ok',
+    })
+    repository.getReport.mockImplementation(async (date: string) => ({
+      value: date === '2026-12-24' ? report24 : date === '2026-12-23' ? report23 : report25,
+      status: 'ok' as const,
+    }))
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    expect(btcRow.attributes('aria-expanded')).toBe('false')
+
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(btcRow.attributes('aria-expanded')).toBe('true')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-24')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-23')
+    const detail = wrapper.find('.token-detail-panel')
+    expect(detail.exists()).toBe(true)
+    expect(detail.text()).toContain('昨日余额变化')
+    expect(detail.text()).toContain('+0.45448512')
+    expect(detail.text()).toContain('+7.57%')
+    expect(detail.text()).toContain('价值变化 +18,967.75 U')
+    expect(detail.text()).toContain('相对 2026-12-24')
+    expect(detail.text()).toContain('近 7 日余额变化')
+    expect(detail.text()).toContain('仅 3 日可用')
+    expect(detail.text()).toContain('+1.45448512')
+    expect(detail.text()).toContain('+29.09%')
+    expect(detail.text()).toContain('相对 2026-12-23')
+
+    await btcRow.trigger('click')
+    expect(wrapper.find('.token-detail-panel').exists()).toBe(false)
+    expect(btcRow.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('代币行支持键盘 Enter/Space 展开与收起（aria-expanded）', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    expect(btcRow.attributes('tabindex')).toBe('0')
+    expect(btcRow.attributes('aria-expanded')).toBe('false')
+
+    await btcRow.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await flushPromises()
+    expect(btcRow.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.token-detail-panel').exists()).toBe(true)
+
+    await btcRow.trigger('keydown', { key: ' ' })
+    expect(btcRow.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.token-detail-panel').exists()).toBe(false)
+  })
+
+  it('历史日期 404 跳过不报错，并标注实际可用天数', async () => {
+    const report25 = makeReport()
+    const report24 = makeReport((raw) => {
+      raw.header.date = '2026-12-24'
+      const btc = raw.totals.tokens.find((token) => token.token === 'btc')!
+      btc.quantity = '6.0'
+      btc.value_u = '300000.00'
+    })
+    repository.getIndex.mockResolvedValue({
+      value: { dates: ['2026-12-22', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
+      status: 'ok',
+    })
+    repository.getReport.mockImplementation(async (date: string) => ({
+      value: date === '2026-12-22' ? null : date === '2026-12-24' ? report24 : report25,
+      status: date === '2026-12-22' ? 'missing' as const : 'ok' as const,
+    }))
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-22')
+    const detail = wrapper.find('.token-detail-panel')
+    expect(detail.text()).toContain('仅 2 日可用')
+    expect(detail.text()).toContain('相对 2026-12-24')
+    expect(detail.text()).not.toContain('2026-12-22')
+    expect(detail.text()).toContain('+7.57%')
+  })
+
+  it('无历史可用日时显示「暂无历史对比」', async () => {
+    repository.getIndex.mockResolvedValue({
+      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
+      status: 'ok',
+    })
+    repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
+    const wrapper = await mountPage()
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    await btcRow.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    const detail = wrapper.find('.token-detail-panel')
+    expect(detail.text()).toContain('仅 1 日可用')
+    expect(detail.text()).toContain('暂无历史对比')
   })
 
   it('负债先总后明细：拆分 281,270.41 / 71,461.41 与占比，明细默认折叠可展开 23 项', async () => {
@@ -436,13 +627,25 @@ describe('Zkfin2027 页面 r3 排版', () => {
       raw.liabilities.items[0].name = '<script>window.__xss=2</script>'
       raw.liabilities.items[0].note = malicious
       raw.self_service_balance.account = malicious
+      raw.accounts = [
+        {
+          source: malicious,
+          venue: malicious,
+          account: malicious,
+          address: malicious,
+          total_u: '100.00',
+          tokens: [{ token: malicious, quantity: '1', price_u: '1', value_u: '100.00' }],
+        },
+      ]
     }))
     const wrapper = await mountPage()
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('script').exists()).toBe(false)
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined()
     expect(wrapper.find('.token-table').text()).toContain(malicious)
+    expect(wrapper.find('.accounts-panel').text()).toContain(malicious)
     expect(wrapper.html()).toContain('&lt;img src=x')
+    expect(wrapper.find('.accounts-panel').html()).toContain('&lt;img src=x')
 
     const option = wrapper.findComponent({ name: 'EChartPanel' }).props('option') as {
       tooltip: { formatter: (params: unknown) => string }
@@ -462,6 +665,8 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(wrapper.find('details.token-details summary').text()).toContain('分代币明细（0 项）')
     expect(wrapper.text()).toContain('暂无可视化数据')
     expect(wrapper.text()).toContain('暂无代币明细')
+    expect(wrapper.find('.token-details .hidden-hint').exists()).toBe(false)
+    expect(wrapper.find('.accounts-panel').text()).toContain('数据源未提供分账号数据')
     expect(wrapper.text()).toContain('暂无负债明细')
     expect(wrapper.find('.unpriced-panel').exists()).toBe(false)
     expect(wrapper.text()).toContain('暂无自服务余额数据')

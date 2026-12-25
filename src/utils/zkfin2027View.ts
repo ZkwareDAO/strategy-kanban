@@ -1,11 +1,15 @@
 import type {
+  Zkfin2027Account,
   Zkfin2027Liabilities,
   Zkfin2027LiabilityItem,
+  Zkfin2027Report,
   Zkfin2027Token,
 } from '@/models/zkfin2027'
 import { formatAmount } from '@/utils/numberFormat'
 
 export const TOKEN_CHART_TOP_N = 8
+export const MIN_TOKEN_VALUE_U = 10
+export const HISTORY_WINDOW_DAYS = 7
 export const TOKEN_CHART_COLORS = [
   '#257de0',
   '#f47230',
@@ -191,5 +195,164 @@ export function buildLiabilityBreakdown(
     negativeCount,
     otherShare: denominator !== null ? otherTotal / denominator : null,
     negativeShare: denominator !== null ? negativeTotal / denominator : null,
+  }
+}
+
+/** 按价值下限过滤（默认 <10U 隐藏）；value 缺失的行保留展示，不臆造 0。 */
+export function splitRowsByMinValue<T extends { value: number | null }>(
+  rows: T[],
+  minValue = MIN_TOKEN_VALUE_U,
+): { visible: T[]; hiddenCount: number } {
+  const visible: T[] = []
+  let hiddenCount = 0
+  for (const row of rows) {
+    if (row.value !== null && row.value < minValue) hiddenCount += 1
+    else visible.push(row)
+  }
+  return { visible, hiddenCount }
+}
+
+export interface AccountView {
+  key: string
+  source: string | null
+  venue: string | null
+  account: string | null
+  address: string | null
+  totalU: string | null
+  total: number | null
+  tokenRows: TokenShareRow[]
+  visibleTokens: TokenShareRow[]
+  hiddenTokenCount: number
+}
+
+/** 分账号视图：账号按 total_u 降序（缺失置后），账号内代币价值降序并套用 <10U 过滤。 */
+export function buildAccountViews(accounts: Zkfin2027Account[]): AccountView[] {
+  const views = accounts.map((account, index) => {
+    const { rows } = buildTokenShareRows(account.tokens, account.totalU)
+    const sorted = [...rows].sort((a, b) => {
+      if (a.value === null && b.value === null) return 0
+      if (a.value === null) return 1
+      if (b.value === null) return -1
+      return b.value - a.value
+    })
+    const { visible, hiddenCount } = splitRowsByMinValue(sorted)
+    return {
+      key: `${index}-${account.source ?? ''}-${account.venue ?? ''}-${account.account ?? ''}-${account.address ?? ''}`,
+      source: account.source,
+      venue: account.venue,
+      account: account.account,
+      address: account.address,
+      totalU: account.totalU,
+      total: parseNumericText(account.totalU),
+      tokenRows: sorted,
+      visibleTokens: visible,
+      hiddenTokenCount: hiddenCount,
+      order: index,
+    }
+  })
+  return views
+    .sort((a, b) => {
+      if (a.total === null && b.total === null) return a.order - b.order
+      if (a.total === null) return 1
+      if (b.total === null) return -1
+      return b.total - a.total || a.order - b.order
+    })
+    .map((item) => {
+      const { order: _order, ...view } = item
+      return view
+    })
+}
+
+/** 截至 displayDate 的最近 ≤limit 个可用日期（升序）；用于近 7 日余额变化。 */
+export function selectHistoryDates(
+  indexDates: string[],
+  displayDate: string,
+  limit = HISTORY_WINDOW_DAYS,
+): string[] {
+  return [...indexDates]
+    .sort()
+    .filter((date) => date <= displayDate)
+    .slice(-limit)
+}
+
+export interface QuantityChange {
+  current: number | null
+  previous: number | null
+  delta: number | null
+  pct: number | null
+}
+
+export function computeQuantityChange(
+  currentRaw: string | null,
+  previousRaw: string | null,
+): QuantityChange {
+  const current = parseNumericText(currentRaw)
+  const previous = parseNumericText(previousRaw)
+  if (current === null || previous === null) {
+    return { current, previous, delta: null, pct: null }
+  }
+  const delta = current - previous
+  const pct = previous !== 0 ? delta / previous : null
+  return { current, previous, delta, pct }
+}
+
+const quantityFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 })
+
+export function formatQuantitySigned(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—'
+  return `${value > 0 ? '+' : ''}${quantityFormatter.format(value)}`
+}
+
+export interface TokenHistoryDetail {
+  token: string
+  availableDays: number
+  limitedHistory: boolean
+  previousDate: string | null
+  previousChange: QuantityChange
+  previousValueChange: number | null
+  earliestDate: string | null
+  windowChange: QuantityChange
+}
+
+function findToken(report: Zkfin2027Report | undefined | null, token: string): Zkfin2027Token | null {
+  if (!report) return null
+  return report.totals.tokens.find((item) => item.token === token) ?? null
+}
+
+/** 某代币的昨日（上一可用日）与近 7 日（窗口最早可用日）余额变化。 */
+export function buildTokenHistoryDetail(params: {
+  token: string
+  currentReport: Zkfin2027Report
+  reportsByDate: Record<string, Zkfin2027Report>
+  validDates: string[]
+}): TokenHistoryDetail {
+  const validDates = [...params.validDates].sort()
+  const currentDate = validDates.at(-1) ?? null
+  const currentToken = findToken(params.currentReport, params.token)
+  const currentQty = currentToken?.quantity ?? null
+  const currentValue = parseNumericText(currentToken?.valueU ?? null)
+
+  const earlier = currentDate ? validDates.filter((date) => date < currentDate) : []
+  const previousDate = earlier.at(-1) ?? null
+  const previousToken = previousDate ? findToken(params.reportsByDate[previousDate], params.token) : null
+  const previousChange = computeQuantityChange(currentQty, previousToken?.quantity ?? null)
+  const previousValue = parseNumericText(previousToken?.valueU ?? null)
+  const previousValueChange = currentValue !== null && previousValue !== null
+    ? currentValue - previousValue
+    : null
+
+  const earliestDate = validDates.length > 1 ? validDates[0] : null
+  const earliestToken = earliestDate ? findToken(params.reportsByDate[earliestDate], params.token) : null
+  const windowChange = computeQuantityChange(currentQty, earliestToken?.quantity ?? null)
+
+  return {
+    token: params.token,
+    availableDays: validDates.length,
+    limitedHistory: validDates.length < HISTORY_WINDOW_DAYS,
+    previousDate,
+    previousChange,
+    previousValueChange,
+    earliestDate,
+    windowChange,
   }
 }

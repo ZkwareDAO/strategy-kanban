@@ -4,16 +4,23 @@ import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
 import type { Zkfin2027Report } from '@/models/zkfin2027'
+import { mapWithConcurrency } from '@/utils/concurrency'
+import { formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
 import {
+  buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
+  buildTokenHistoryDetail,
   buildTokenShareRows,
   escapeHtml,
   formatMoneyNumber,
   formatMoneyText,
+  formatQuantitySigned,
   formatSharePercent,
   liabilityKindLabel,
   parseNumericText,
+  selectHistoryDates,
+  splitRowsByMinValue,
 } from '@/utils/zkfin2027View'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error'
@@ -29,9 +36,14 @@ const reportError = ref('')
 const report = ref<Zkfin2027Report | null>(null)
 const sortDirection = ref<SortDirection>('desc')
 const showFullSha = ref(false)
+const expandedToken = ref<string | null>(null)
+const historyStatus = ref<'idle' | 'loading' | 'ready'>('idle')
+const historyReports = ref<Record<string, Zkfin2027Report>>({})
+const historyValidDates = ref<string[]>([])
 
 let indexSequence = 0
 let reportSequence = 0
+let historySequence = 0
 
 const dateOptions = computed(() => [...dates.value].sort((a, b) => b.localeCompare(a)))
 const tokens = computed(() => report.value?.totals.tokens ?? [])
@@ -56,6 +68,20 @@ const tokenChartSlices = computed(() => buildTokenChartSlices(tokenView.value.ro
 const tokenTotalShare = computed(() => (
   parseNumericText(report.value?.totals.totalAssetsU ?? null) !== null ? '100.00%' : '—'
 ))
+const tokenFilter = computed(() => splitRowsByMinValue(sortedTokenRows.value))
+const visibleTokenRows = computed(() => tokenFilter.value.visible)
+const hiddenTokenCount = computed(() => tokenFilter.value.hiddenCount)
+const accountViews = computed(() => buildAccountViews(report.value?.accounts ?? []))
+const hasAccounts = computed(() => accountViews.value.length > 0)
+const tokenDetail = computed(() => {
+  if (!expandedToken.value || !report.value || historyStatus.value !== 'ready') return null
+  return buildTokenHistoryDetail({
+    token: expandedToken.value,
+    currentReport: report.value,
+    reportsByDate: historyReports.value,
+    validDates: historyValidDates.value,
+  })
+})
 
 const liabilityTotalRaw = computed(
   () => liabilities.value.totalU ?? report.value?.totals.totalLiabilitiesU ?? null,
@@ -143,6 +169,48 @@ function barWidth(share: number | null): string {
   return `${Math.max(0, Math.min(100, share * 100)).toFixed(2)}%`
 }
 
+function formatPctOrDash(value: number | null): string {
+  return value === null ? '—' : formatPct(value, true)
+}
+
+async function ensureHistoryLoaded() {
+  if (historyStatus.value !== 'idle' || !report.value || !selectedDate.value) return
+  const currentReport = report.value
+  const currentDate = currentReport.header.date ?? selectedDate.value
+  const windowDates = selectHistoryDates(dates.value, currentDate)
+  if (windowDates.length === 0 || windowDates.at(-1) !== currentDate) windowDates.push(currentDate)
+  const sequence = ++historySequence
+  const selected = selectedDate.value
+  historyStatus.value = 'loading'
+  const baseMap: Record<string, Zkfin2027Report> = { [currentDate]: currentReport }
+  const extraDates = windowDates.filter((date) => date !== currentDate)
+  const fetched = await mapWithConcurrency(extraDates, 6, async (date) => {
+    try {
+      const result = await zkfin2027Repository.getReport(date)
+      return { date, report: result.status === 'ok' ? result.value : null }
+    } catch {
+      return { date, report: null }
+    }
+  })
+  if (sequence !== historySequence || selectedDate.value !== selected) return
+  const merged: Record<string, Zkfin2027Report> = { ...baseMap }
+  for (const item of fetched) {
+    if (item.report) merged[item.date] = item.report
+  }
+  historyReports.value = merged
+  historyValidDates.value = windowDates.filter((date) => Boolean(merged[date]))
+  historyStatus.value = 'ready'
+}
+
+function toggleToken(token: string) {
+  if (expandedToken.value === token) {
+    expandedToken.value = null
+    return
+  }
+  expandedToken.value = token
+  void ensureHistoryLoaded()
+}
+
 async function loadIndex(preferredDate?: string) {
   const sequence = ++indexSequence
   indexStatus.value = 'loading'
@@ -181,6 +249,11 @@ async function loadReport(date: string) {
   selectedDate.value = date
   sortDirection.value = 'desc'
   showFullSha.value = false
+  expandedToken.value = null
+  historyStatus.value = 'idle'
+  historyReports.value = {}
+  historyValidDates.value = []
+  historySequence += 1
   const sequence = ++reportSequence
   reportStatus.value = 'loading'
   reportError.value = ''
@@ -317,7 +390,7 @@ onMounted(() => {
           <header class="panel-head">
             <div>
               <h2>分代币构成</h2>
-              <p class="panel-sub">全量展示 {{ tokens.length }} 个代币（含 0 值），默认按价值降序。</p>
+              <p class="panel-sub">共 {{ tokens.length }} 个代币，按价值降序；明细默认隐藏价值 &lt;10U 的小额代币。</p>
             </div>
           </header>
 
@@ -388,13 +461,91 @@ onMounted(() => {
                   <tr v-if="sortedTokenRows.length === 0">
                     <td colspan="5" class="empty-cell">暂无代币明细</td>
                   </tr>
-                  <tr v-for="(row, index) in sortedTokenRows" :key="`${row.token}-${index}`">
-                    <td class="token-cell">{{ show(row.token) }}</td>
-                    <td class="num">{{ show(row.quantity) }}</td>
-                    <td class="num">{{ show(row.priceU) }}</td>
-                    <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
-                    <td class="num">{{ formatSharePercent(row.share) }}</td>
+                  <tr v-else-if="visibleTokenRows.length === 0">
+                    <td colspan="5" class="empty-cell">暂无可展示代币（价值均 &lt;10U）</td>
                   </tr>
+                  <template v-for="(row, index) in visibleTokenRows" :key="`${row.token}-${index}`">
+                    <tr
+                      class="token-row"
+                      :class="{ 'is-expanded': expandedToken === row.token }"
+                      tabindex="0"
+                      role="button"
+                      :aria-expanded="expandedToken === row.token ? 'true' : 'false'"
+                      :aria-label="`${row.token} 余额变化明细`"
+                      @click="toggleToken(row.token)"
+                      @keydown.enter.prevent="toggleToken(row.token)"
+                      @keydown.space.prevent="toggleToken(row.token)"
+                    >
+                      <td class="token-cell">{{ show(row.token) }}</td>
+                      <td class="num">{{ show(row.quantity) }}</td>
+                      <td class="num">{{ show(row.priceU) }}</td>
+                      <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
+                      <td class="num">{{ formatSharePercent(row.share) }}</td>
+                    </tr>
+                    <tr v-if="expandedToken === row.token" class="token-detail-row">
+                      <td colspan="5">
+                        <div
+                          class="token-detail-panel"
+                          role="region"
+                          :aria-label="`${row.token} 余额变化明细`"
+                        >
+                          <div class="token-detail-head">
+                            <strong>{{ show(row.token) }} 余额变化</strong>
+                            <span class="token-detail-current">
+                              当前数量 {{ show(row.quantity) }} · 当前价值 {{ formatMoneyText(row.valueU) }} U
+                            </span>
+                          </div>
+                          <p v-if="historyStatus === 'loading'" class="token-detail-loading">正在读取历史对比…</p>
+                          <template v-else-if="historyStatus === 'ready' && tokenDetail">
+                            <div class="token-change-grid">
+                              <div class="change-block">
+                                <span class="change-title">昨日余额变化</span>
+                                <template v-if="tokenDetail.previousDate && tokenDetail.previousChange.delta !== null">
+                                  <div class="change-main">
+                                    <strong class="change-value" :class="trendClass(tokenDetail.previousChange.delta)">
+                                      {{ formatQuantitySigned(tokenDetail.previousChange.delta) }}
+                                    </strong>
+                                    <span class="change-pct" :class="trendClass(tokenDetail.previousChange.pct)">
+                                      {{ formatPctOrDash(tokenDetail.previousChange.pct) }}
+                                    </span>
+                                  </div>
+                                  <span class="change-note">
+                                    数量变化，相对 {{ tokenDetail.previousDate }}<template
+                                      v-if="tokenDetail.previousValueChange !== null"
+                                    > · 价值变化 {{ formatSignedAmount(tokenDetail.previousValueChange) }} U</template>
+                                  </span>
+                                </template>
+                                <p v-else class="change-empty">暂无历史对比</p>
+                              </div>
+                              <div class="change-block">
+                                <span class="change-title">
+                                  近 7 日余额变化
+                                  <span v-if="tokenDetail.limitedHistory" class="history-badge">
+                                    仅 {{ tokenDetail.availableDays }} 日可用
+                                  </span>
+                                </span>
+                                <template v-if="tokenDetail.earliestDate && tokenDetail.windowChange.delta !== null">
+                                  <div class="change-main">
+                                    <strong class="change-value" :class="trendClass(tokenDetail.windowChange.delta)">
+                                      {{ formatQuantitySigned(tokenDetail.windowChange.delta) }}
+                                    </strong>
+                                    <span class="change-pct" :class="trendClass(tokenDetail.windowChange.pct)">
+                                      {{ formatPctOrDash(tokenDetail.windowChange.pct) }}
+                                    </span>
+                                  </div>
+                                  <span class="change-note">
+                                    数量变化，相对 {{ tokenDetail.earliestDate }}（可用 {{ tokenDetail.availableDays }} 日）
+                                  </span>
+                                </template>
+                                <p v-else class="change-empty">暂无历史对比</p>
+                              </div>
+                            </div>
+                          </template>
+                          <p v-else class="change-empty">暂无历史对比</p>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
                 </tbody>
                 <tfoot>
                   <tr class="total-row">
@@ -409,7 +560,79 @@ onMounted(() => {
                 </tfoot>
               </table>
             </div>
+            <p v-if="hiddenTokenCount > 0" class="hidden-hint">
+              已隐藏 {{ hiddenTokenCount }} 项（价值 &lt;10U）
+            </p>
           </details>
+        </section>
+
+        <section class="panel accounts-panel" aria-label="分账号代币组成">
+          <header class="panel-head">
+            <div>
+              <h2>分账号代币组成</h2>
+              <p class="panel-sub">
+                <template v-if="hasAccounts">
+                  共 {{ accountViews.length }} 个账号，按小计降序；代币明细可展开，价值 &lt;10U 隐藏。
+                </template>
+                <template v-else>按账号展示各账号代币组成。</template>
+              </p>
+            </div>
+          </header>
+          <div v-if="!hasAccounts" class="accounts-empty">数据源未提供分账号数据</div>
+          <div v-else class="accounts-grid">
+            <article v-for="account in accountViews" :key="account.key" class="account-card">
+              <div class="account-head">
+                <div class="account-ident">
+                  <div class="account-tags">
+                    <span v-if="account.source" class="account-tag">{{ account.source }}</span>
+                    <span v-if="account.venue" class="account-tag">{{ account.venue }}</span>
+                    <span v-if="account.account" class="account-name">{{ account.account }}</span>
+                  </div>
+                  <span v-if="account.address" class="account-address mono" :title="account.address">
+                    {{ account.address }}
+                  </span>
+                </div>
+                <div class="account-total">
+                  <span>小计 U</span>
+                  <strong>{{ formatMoneyText(account.totalU) }}</strong>
+                </div>
+              </div>
+              <details class="account-details">
+                <summary>
+                  <span>代币明细（{{ account.tokenRows.length }} 项）</span>
+                  <span class="summary-hint">点击展开 / 收起</span>
+                </summary>
+                <div class="table-wrap details-table-wrap">
+                  <table class="data-table compact-table account-token-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">代币</th>
+                        <th scope="col" class="num">数量</th>
+                        <th scope="col" class="num">价格 (U)</th>
+                        <th scope="col" class="num">价值 (U)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-if="account.visibleTokens.length === 0">
+                        <td colspan="4" class="empty-cell">
+                          {{ account.tokenRows.length === 0 ? '暂无代币明细' : '暂无可展示代币（价值均 <10U）' }}
+                        </td>
+                      </tr>
+                      <tr v-for="(tokenRow, index) in account.visibleTokens" :key="`${tokenRow.token}-${index}`">
+                        <td class="token-cell">{{ show(tokenRow.token) }}</td>
+                        <td class="num">{{ show(tokenRow.quantity) }}</td>
+                        <td class="num">{{ show(tokenRow.priceU) }}</td>
+                        <td class="num value-cell">{{ formatMoneyText(tokenRow.valueU) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p v-if="account.hiddenTokenCount > 0" class="hidden-hint">
+                  已隐藏 {{ account.hiddenTokenCount }} 项（价值 &lt;10U）
+                </p>
+              </details>
+            </article>
+          </div>
         </section>
 
         <section class="panel liabilities-panel" aria-label="负债">
@@ -931,8 +1154,8 @@ onMounted(() => {
 
 .composition-visual {
   display: grid;
-  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-  gap: 26px;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  gap: 24px;
   align-items: center;
   padding: 6px 4px 20px;
   margin-bottom: 14px;
@@ -997,31 +1220,42 @@ onMounted(() => {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
 }
 
 .legend-item {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto 62px;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "swatch name share"
+    "swatch value share";
   align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 7px;
+  column-gap: 8px;
+  row-gap: 1px;
+  padding: 7px 10px;
+  border: 1px solid #eef2f7;
+  border-radius: 9px;
+  background: #fbfdff;
   font-size: 12px;
   color: #334155;
+  min-width: 0;
 
   &:hover {
-    background: #f8fafc;
+    background: #f4f8ff;
+    border-color: #dbe6f4;
   }
 }
 
 .legend-swatch {
+  grid-area: swatch;
   width: 10px;
   height: 10px;
   border-radius: 3px;
 }
 
 .legend-name {
+  grid-area: name;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1029,15 +1263,19 @@ onMounted(() => {
 }
 
 .legend-value {
+  grid-area: value;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
 .legend-share {
+  grid-area: share;
+  align-self: center;
   color: #64748b;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .table-wrap {
@@ -1155,6 +1393,263 @@ onMounted(() => {
 
 .token-table {
   min-width: 560px;
+}
+
+.hidden-hint {
+  margin: 10px 2px 0;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.token-row {
+  cursor: pointer;
+
+  td {
+    transition: background-color 0.12s ease;
+  }
+
+  &:hover td {
+    background: #f7fbff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: -2px;
+  }
+
+  &.is-expanded td {
+    background: #f4f9ff;
+  }
+}
+
+.token-row .token-cell::before {
+  content: '›';
+  display: inline-block;
+  margin-right: 6px;
+  color: #94a3b8;
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.token-row.is-expanded .token-cell::before {
+  color: #2563eb;
+  transform: rotate(90deg);
+}
+
+.token-detail-row td {
+  padding: 0 12px 12px;
+  background: #fafcff;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.token-detail-panel {
+  padding: 12px 14px;
+  border: 1px solid #e2eefc;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.token-detail-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+
+  strong {
+    color: #0f172a;
+    font-size: 14px;
+  }
+}
+
+.token-detail-current {
+  color: #64748b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.token-detail-loading {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.token-change-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.change-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #eef2f7;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.change-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.change-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.change-value {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+
+  &.positive { color: #dc2626; }
+  &.negative { color: #059669; }
+  &.neutral { color: #0f172a; }
+}
+
+.change-pct {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+
+  &.positive { color: #dc2626; }
+  &.negative { color: #059669; }
+  &.neutral { color: #64748b; }
+}
+
+.change-note {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-empty {
+  color: #94a3b8;
+  font-size: 12px;
+  margin: 0;
+}
+
+.history-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.accounts-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 13px;
+  border: 1px dashed #dbe3ef;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.accounts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.account-card {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #e7eef7;
+  border-radius: 12px;
+  background: #fbfdff;
+}
+
+.account-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-ident {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.account-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.account-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eef4fb;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.account-name {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.account-address {
+  color: #94a3b8;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.account-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+
+  span {
+    color: #64748b;
+    font-size: 11px;
+  }
+
+  strong {
+    color: #0f172a;
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+.account-details {
+  margin-top: 10px;
+  border-top: 1px solid #eef2f7;
+  padding-top: 8px;
+}
+
+.account-token-table {
+  min-width: 420px;
 }
 
 .token-cell {
@@ -1316,6 +1811,7 @@ onMounted(() => {
 
 .liability-details,
 .token-details,
+.account-details,
 .report-details {
   border-top: 1px solid #eef2f7;
   padding-top: 12px;
@@ -1583,7 +2079,7 @@ onMounted(() => {
   }
 
   .composition-visual {
-    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    grid-template-columns: minmax(200px, 230px) minmax(0, 1fr);
     gap: 18px;
   }
 
@@ -1653,8 +2149,28 @@ onMounted(() => {
     font-size: 21px;
   }
 
+  .legend-list {
+    grid-template-columns: 1fr;
+  }
+
   .legend-item {
-    grid-template-columns: 10px minmax(0, 1fr) auto 56px;
+    padding: 7px 9px;
+  }
+
+  .token-change-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .accounts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .account-head {
+    flex-wrap: wrap;
+  }
+
+  .account-total {
+    align-items: flex-start;
   }
 
   .meta-grid.compact {

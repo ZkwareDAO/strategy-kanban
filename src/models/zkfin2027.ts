@@ -78,11 +78,21 @@ export interface Zkfin2027SelfServiceBalance {
   balances: Zkfin2027Balance[]
 }
 
+export interface Zkfin2027Account {
+  source: string | null
+  venue: string | null
+  account: string | null
+  address: string | null
+  tokens: Zkfin2027Token[]
+  totalU: string | null
+}
+
 export interface Zkfin2027Report {
   header: Zkfin2027Header
   totals: Zkfin2027Totals
   liabilities: Zkfin2027Liabilities
   selfServiceBalance: Zkfin2027SelfServiceBalance | null
+  accounts: Zkfin2027Account[]
 }
 
 export interface Zkfin2027Index {

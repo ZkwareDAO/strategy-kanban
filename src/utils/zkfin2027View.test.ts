@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
+  buildTokenHistoryDetail,
   buildTokenShareRows,
+  computeQuantityChange,
   escapeHtml,
   formatMoneyText,
+  formatQuantitySigned,
   formatSharePercent,
   liabilityKindLabel,
+  selectHistoryDates,
   shortTokenName,
+  splitRowsByMinValue,
   TOKEN_CHART_COLORS,
   OTHER_SLICE_COLOR,
 } from './zkfin2027View'
-import type { Zkfin2027Token } from '@/models/zkfin2027'
+import { parseZkfin2027Report } from '@/data/adapters/zkfin2027'
+import type { Zkfin2027Account, Zkfin2027Token } from '@/models/zkfin2027'
 
 function token(name: string, value: string, extra: Partial<Zkfin2027Token> = {}): Zkfin2027Token {
   return {
@@ -134,5 +141,143 @@ describe('buildLiabilityBreakdown', () => {
     expect(liabilityKindLabel('negative_balance')).toBe('负余额')
     expect(liabilityKindLabel('config')).toBe('config')
     expect(liabilityKindLabel(null)).toBe('—')
+  })
+})
+
+describe('r5 <10U 过滤与分账号视图', () => {
+  it('splitRowsByMinValue 按 <10 隐藏，10.00 保留、缺失值保留', () => {
+    const rows = [
+      { name: 'tiny', value: 9.99 },
+      { name: 'ten', value: 10 },
+      { name: 'zero', value: 0 },
+      { name: 'missing', value: null },
+      { name: 'big', value: 100 },
+    ]
+    const { visible, hiddenCount } = splitRowsByMinValue(rows)
+    expect(hiddenCount).toBe(2)
+    expect(visible.map((row) => row.name)).toEqual(['ten', 'missing', 'big'])
+  })
+
+  it('buildAccountViews 按 total_u 降序、账号内代币降序并隐藏 <10U', () => {
+    const accounts: Zkfin2027Account[] = [
+      {
+        source: 'cex',
+        venue: 'binance',
+        account: 'small',
+        address: null,
+        totalU: '50.00',
+        tokens: [
+          { token: 'eth', quantity: '1', priceU: '40', valueU: '40.00' },
+          { token: 'tiny', quantity: '1', priceU: '5', valueU: '5.00' },
+          { token: 'btc', quantity: '1', priceU: '5', valueU: '5.00' },
+        ],
+      },
+      {
+        source: 'chain',
+        venue: 'ethereum',
+        account: 'big',
+        address: '0xabc',
+        totalU: '200.00',
+        tokens: [
+          { token: 'usdt', quantity: '150', priceU: '1', valueU: '150.00' },
+          { token: 'usdc', quantity: '50', priceU: '1', valueU: '50.00' },
+        ],
+      },
+      {
+        source: 'bank',
+        venue: null,
+        account: 'empty',
+        address: null,
+        totalU: null,
+        tokens: [],
+      },
+    ]
+    const views = buildAccountViews(accounts)
+    expect(views.map((view) => view.account)).toEqual(['big', 'small', 'empty'])
+    expect(views[0]).toMatchObject({ total: 200, hiddenTokenCount: 0 })
+    expect(views[0].visibleTokens.map((row) => row.token)).toEqual(['usdt', 'usdc'])
+    expect(views[1]).toMatchObject({ total: 50, hiddenTokenCount: 2 })
+    expect(views[1].visibleTokens.map((row) => row.token)).toEqual(['eth'])
+    expect(views[2]).toMatchObject({ total: null, visibleTokens: [], hiddenTokenCount: 0 })
+  })
+})
+
+describe('r5 代币历史变化', () => {
+  function reportWith(tokens: Array<{ token: string; quantity: string; value: string }>) {
+    return parseZkfin2027Report({
+      header: { date: '2026-12-25' },
+      totals: {
+        tokens: tokens.map((item) => ({
+          token: item.token,
+          quantity: item.quantity,
+          price_u: '1',
+          value_u: item.value,
+        })),
+      },
+    })
+  }
+
+  it('selectHistoryDates 取截至显示日最近最多 7 个日期（升序）', () => {
+    const dates = Array.from({ length: 9 }, (_, index) => `2026-12-${String(index + 10).padStart(2, '0')}`)
+    expect(selectHistoryDates(dates, '2026-12-18')).toEqual([
+      '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18',
+    ])
+    expect(selectHistoryDates(['2026-12-23', '2026-12-24', '2026-12-25'], '2026-12-24'))
+      .toEqual(['2026-12-23', '2026-12-24'])
+  })
+
+  it('computeQuantityChange / formatQuantitySigned', () => {
+    expect(computeQuantityChange('12', '10')).toEqual({ current: 12, previous: 10, delta: 2, pct: 0.2 })
+    expect(computeQuantityChange('5', '0')).toEqual({ current: 5, previous: 0, delta: 5, pct: null })
+    expect(computeQuantityChange(null, '10')).toEqual({ current: null, previous: 10, delta: null, pct: null })
+    expect(formatQuantitySigned(2)).toBe('+2')
+    expect(formatQuantitySigned(-0.5)).toBe('-0.5')
+    expect(formatQuantitySigned(0)).toBe('0')
+    expect(formatQuantitySigned(null)).toBe('—')
+  })
+
+  it('buildTokenHistoryDetail 计算上一可用日与窗口最早日变化并标注可用天数', () => {
+    const reports = {
+      '2026-12-23': reportWith([{ token: 'btc', quantity: '8', value: '800' }]),
+      '2026-12-24': reportWith([{ token: 'btc', quantity: '10', value: '1000' }]),
+      '2026-12-25': reportWith([{ token: 'btc', quantity: '12', value: '1300' }]),
+    }
+    const detail = buildTokenHistoryDetail({
+      token: 'btc',
+      currentReport: reports['2026-12-25'],
+      reportsByDate: reports,
+      validDates: ['2026-12-23', '2026-12-24', '2026-12-25'],
+    })
+    expect(detail).toMatchObject({
+      availableDays: 3,
+      limitedHistory: true,
+      previousDate: '2026-12-24',
+      earliestDate: '2026-12-23',
+    })
+    expect(detail.previousChange).toMatchObject({ delta: 2, pct: 0.2 })
+    expect(detail.previousValueChange).toBe(300)
+    expect(detail.windowChange).toMatchObject({ delta: 4, pct: 0.5 })
+  })
+
+  it('无历史或历史不足时返回空变化，不编造', () => {
+    const current = reportWith([{ token: 'btc', quantity: '12', value: '1300' }])
+    const single = buildTokenHistoryDetail({
+      token: 'btc',
+      currentReport: current,
+      reportsByDate: { '2026-12-25': current },
+      validDates: ['2026-12-25'],
+    })
+    expect(single).toMatchObject({ availableDays: 1, limitedHistory: true, previousDate: null, earliestDate: null })
+    expect(single.previousChange.delta).toBeNull()
+    expect(single.windowChange.delta).toBeNull()
+
+    const missingToken = buildTokenHistoryDetail({
+      token: 'eth',
+      currentReport: current,
+      reportsByDate: { '2026-12-24': reportWith([]), '2026-12-25': current },
+      validDates: ['2026-12-24', '2026-12-25'],
+    })
+    expect(missingToken.previousChange.delta).toBeNull()
+    expect(missingToken.windowChange.delta).toBeNull()
   })
 })

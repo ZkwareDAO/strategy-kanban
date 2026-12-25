@@ -1,4 +1,5 @@
 import type {
+  Zkfin2027Account,
   Zkfin2027Balance,
   Zkfin2027Header,
   Zkfin2027Index,
@@ -164,6 +165,23 @@ function parseHeader(value: unknown): Zkfin2027Header {
   }
 }
 
+function parseAccounts(value: unknown): Zkfin2027Account[] {
+  if (!Array.isArray(value)) return []
+  const accounts: Zkfin2027Account[] = []
+  for (const raw of value) {
+    if (!isRecord(raw)) continue
+    accounts.push({
+      source: text(raw.source),
+      venue: text(raw.venue),
+      account: text(raw.account),
+      address: text(raw.address),
+      tokens: parseTokens(raw.tokens),
+      totalU: text(raw.total_u),
+    })
+  }
+  return accounts
+}
+
 export function parseZkfin2027Report(raw: unknown): Zkfin2027Report {
   const source = isRecord(raw) ? raw : {}
   return {
@@ -171,6 +189,7 @@ export function parseZkfin2027Report(raw: unknown): Zkfin2027Report {
     totals: parseTotals(source.totals),
     liabilities: parseLiabilities(source.liabilities),
     selfServiceBalance: parseSelfServiceBalance(source.self_service_balance),
+    accounts: parseAccounts(source.accounts),
   }
 }
 

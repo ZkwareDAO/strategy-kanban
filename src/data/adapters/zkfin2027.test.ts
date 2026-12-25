@@ -124,6 +124,42 @@ describe('parseZkfin2027Report', () => {
     expect(report.header.date).toBeNull()
     expect(report.totals.tokens).toEqual([])
     expect(report.selfServiceBalance).toBeNull()
+    expect(report.accounts).toEqual([])
+  })
+
+  it('解析 accounts 字段；缺失/异常项容错', () => {
+    const report = parseZkfin2027Report({
+      accounts: [
+        {
+          source: 'chain',
+          venue: 'ethereum',
+          account: 'wallet-main',
+          address: '0xabc',
+          total_u: '1000.00',
+          tokens: [{ token: 'btc', quantity: '0.01', price_u: '100000', value_u: '1000.00' }],
+        },
+        null,
+        { source: 'cex', tokens: 'bad' },
+      ],
+    })
+    expect(report.accounts).toHaveLength(2)
+    expect(report.accounts[0]).toEqual({
+      source: 'chain',
+      venue: 'ethereum',
+      account: 'wallet-main',
+      address: '0xabc',
+      totalU: '1000.00',
+      tokens: [{ token: 'btc', quantity: '0.01', priceU: '100000', valueU: '1000.00' }],
+    })
+    expect(report.accounts[1]).toEqual({
+      source: 'cex',
+      venue: null,
+      account: null,
+      address: null,
+      totalU: null,
+      tokens: [],
+    })
+    expect(parseZkfin2027Report({ accounts: 'bad' }).accounts).toEqual([])
   })
 })
 
