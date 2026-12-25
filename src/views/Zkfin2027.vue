@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
+import DonutShareChart from '@/components/charts/DonutShareChart.vue'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
 import type { Zkfin2027Report } from '@/models/zkfin2027'
 import { mapWithConcurrency } from '@/utils/concurrency'
@@ -148,40 +149,6 @@ const tokenHistoryOption = computed<EChartsOption>(() => ({
   }],
 }))
 const accountChartSlices = computed(() => buildAccountChartSlices(accountViews.value))
-const accountChartOption = computed<EChartsOption>(() => ({
-  color: accountChartSlices.value.map((slice) => slice.color),
-  tooltip: {
-    trigger: 'item',
-    confine: true,
-    backgroundColor: 'rgba(15, 34, 61, 0.94)',
-    borderWidth: 0,
-    textStyle: { color: '#f8fafc', fontSize: 12 },
-    formatter: (params: unknown) => {
-      const index = typeof params === 'object' && params !== null
-        ? (params as { dataIndex?: number }).dataIndex
-        : undefined
-      const slice = typeof index === 'number' ? accountChartSlices.value[index] : undefined
-      if (!slice) return ''
-      return `${escapeHtml(slice.fullName)}<br/>小计 U：${formatMoneyNumber(slice.value)}<br/>占比：${formatSharePercent(slice.share)}`
-    },
-  },
-  series: [{
-    type: 'pie',
-    radius: ['58%', '82%'],
-    center: ['50%', '50%'],
-    startAngle: 90,
-    avoidLabelOverlap: false,
-    itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 4 },
-    label: { show: false },
-    labelLine: { show: false },
-    emphasis: {
-      scale: true,
-      scaleSize: 4,
-      itemStyle: { shadowBlur: 14, shadowColor: 'rgba(15, 34, 61, 0.18)' },
-    },
-    data: accountChartSlices.value.map((slice) => ({ name: slice.name, value: slice.value })),
-  }],
-}))
 
 const liabilityTotalRaw = computed(
   () => liabilities.value.totalU ?? report.value?.totals.totalLiabilitiesU ?? null,
@@ -190,47 +157,6 @@ const liabilityBreakdown = computed(() => buildLiabilityBreakdown(
   liabilities.value,
   report.value?.totals.totalLiabilitiesU ?? null,
 ))
-
-const tokenChartOption = computed<EChartsOption>(() => ({
-  color: tokenChartSlices.value.map((slice) => slice.color),
-  tooltip: {
-    trigger: 'item',
-    confine: true,
-    backgroundColor: 'rgba(15, 34, 61, 0.94)',
-    borderWidth: 0,
-    textStyle: { color: '#f8fafc', fontSize: 12 },
-    formatter: (params: unknown) => {
-      const list = Array.isArray(params) ? params : [params]
-      return list
-        .map((raw) => {
-          const index = typeof raw === 'object' && raw !== null
-            ? (raw as { dataIndex?: number }).dataIndex
-            : undefined
-          const slice = typeof index === 'number' ? tokenChartSlices.value[index] : undefined
-          if (!slice) return ''
-          return `${escapeHtml(slice.fullName)}<br/>价值 U：${formatMoneyNumber(slice.value)}<br/>占比：${formatSharePercent(slice.share)}`
-        })
-        .filter(Boolean)
-        .join('<br/><br/>')
-    },
-  },
-  series: [{
-    type: 'pie',
-    radius: ['58%', '82%'],
-    center: ['50%', '50%'],
-    startAngle: 90,
-    avoidLabelOverlap: false,
-    itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 4 },
-    label: { show: false },
-    labelLine: { show: false },
-    emphasis: {
-      scale: true,
-      scaleSize: 4,
-      itemStyle: { shadowBlur: 14, shadowColor: 'rgba(15, 34, 61, 0.18)' },
-    },
-    data: tokenChartSlices.value.map((slice) => ({ name: slice.name, value: slice.value })),
-  }],
-}))
 
 const configRows = computed(() => {
   const header = report.value?.header
@@ -518,37 +444,15 @@ onMounted(() => {
             </div>
           </header>
 
-          <div class="composition-visual">
-            <div class="chart-wrap">
-              <template v-if="tokenChartSlices.length > 0">
-                <EChartPanel :option="tokenChartOption" height="240px" />
-                <div class="chart-center" aria-hidden="true">
-                  <span>总资产 (U)</span>
-                  <strong>{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
-                </div>
-              </template>
-              <p v-else class="muted">暂无可视化数据</p>
-            </div>
-            <div class="chart-side">
-              <div v-if="tokenChartSlices.length > 0" class="legend-head">
-                <span>价值分布</span>
-                <span class="legend-head-note">Top 8 与「其他」</span>
-              </div>
-              <ul v-if="tokenChartSlices.length > 0" class="legend-list">
-                <li
-                  v-for="slice in tokenChartSlices"
-                  :key="slice.key"
-                  class="legend-item"
-                  :title="`${slice.fullName}，价值 U ${formatMoneyNumber(slice.value)}，占比 ${formatSharePercent(slice.share)}`"
-                >
-                  <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
-                  <span class="legend-name">{{ slice.name }}</span>
-                  <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
-                  <span class="legend-share">{{ formatSharePercent(slice.share) }}</span>
-                </li>
-              </ul>
-            </div>
-          </div>
+          <DonutShareChart
+            :slices="tokenChartSlices"
+            center-label="总资产 (U)"
+            :center-value="formatMoneyText(report.totals.totalAssetsU)"
+            legend-title="价值分布"
+            legend-note="Top 8 与「其他」"
+            value-label="价值 U"
+            empty-text="暂无可视化数据"
+          />
 
           <div class="composition-total">
             <div class="composition-total-main">
@@ -645,37 +549,16 @@ onMounted(() => {
               <span>分账号占比图与明细（{{ accountViews.length }} 个账号 · 合计 {{ formatMoneyText(report.totals.totalAssetsU) }} U）</span>
               <span class="summary-hint">点击展开 / 收起</span>
             </summary>
-            <div class="composition-visual accounts-composition">
-              <div class="chart-wrap">
-                <template v-if="accountChartSlices.length > 0">
-                  <EChartPanel :option="accountChartOption" height="240px" />
-                  <div class="chart-center" aria-hidden="true">
-                    <span>账号合计 (U)</span>
-                    <strong>{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
-                  </div>
-                </template>
-                <p v-else class="muted">暂无可视化数据</p>
-              </div>
-              <div class="chart-side">
-                <div v-if="accountChartSlices.length > 0" class="legend-head">
-                  <span>账号余额占比</span>
-                  <span class="legend-head-note">Top 8 与「其他」</span>
-                </div>
-                <ul v-if="accountChartSlices.length > 0" class="legend-list">
-                  <li
-                    v-for="slice in accountChartSlices"
-                    :key="slice.key"
-                    class="legend-item"
-                    :title="`${slice.fullName}，小计 U ${formatMoneyNumber(slice.value)}，占比 ${formatSharePercent(slice.share)}`"
-                  >
-                    <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
-                    <span class="legend-name">{{ slice.name }}</span>
-                    <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
-                    <span class="legend-share">{{ formatSharePercent(slice.share) }}</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
+            <DonutShareChart
+              class="accounts-composition"
+              :slices="accountChartSlices"
+              center-label="账号合计 (U)"
+              :center-value="formatMoneyText(report.totals.totalAssetsU)"
+              legend-title="账号余额占比"
+              legend-note="Top 8 与「其他」"
+              value-label="小计 U"
+              empty-text="暂无可视化数据"
+            />
             <div class="accounts-share">
               <div class="accounts-section-label">全部账号占比明细（{{ accountViews.length }} 个）</div>
               <ul class="account-share-list">
@@ -711,34 +594,22 @@ onMounted(() => {
                     <span>代币明细（{{ account.tokenRows.length }} 项）</span>
                     <span class="summary-hint">点击展开 / 收起</span>
                   </summary>
-                  <div class="table-wrap details-table-wrap">
-                    <table class="data-table compact-table account-token-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">代币</th>
-                          <th scope="col" class="num">数量</th>
-                          <th scope="col" class="num">价格 (U)</th>
-                          <th scope="col" class="num">价值 (U)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-if="account.visibleTokens.length === 0">
-                          <td colspan="4" class="empty-cell">
-                            {{ account.tokenRows.length === 0 ? '暂无代币明细' : '暂无可展示代币（价值均 <10U）' }}
-                          </td>
-                        </tr>
-                        <tr v-for="(tokenRow, index) in account.visibleTokens" :key="`${tokenRow.token}-${index}`">
-                          <td class="token-cell">{{ show(tokenRow.token) }}</td>
-                          <td class="num">{{ show(tokenRow.quantity) }}</td>
-                          <td class="num">{{ show(tokenRow.priceU) }}</td>
-                          <td class="num value-cell">{{ formatMoneyText(tokenRow.valueU) }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
+                  <div class="account-composition">
+                    <DonutShareChart
+                      :slices="account.tokenChartSlices"
+                      center-label="账号小计 (U)"
+                      :center-value="formatMoneyText(account.totalU)"
+                      legend-title="代币占比"
+                      legend-note="Top 8 与「其他」"
+                      value-label="价值 U"
+                      empty-text="暂无代币明细"
+                      height="200px"
+                      compact
+                    />
+                    <p v-if="account.tokenChartHiddenCount > 0" class="hidden-hint">
+                      已隐藏 {{ account.tokenChartHiddenCount }} 项 &lt;10U
+                    </p>
                   </div>
-                  <p v-if="account.hiddenTokenCount > 0" class="hidden-hint">
-                    已隐藏 {{ account.hiddenTokenCount }} 项（价值 &lt;10U）
-                  </p>
                 </details>
               </article>
             </div>
@@ -1342,132 +1213,6 @@ onMounted(() => {
   vertical-align: middle;
 }
 
-.composition-visual {
-  display: grid;
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  gap: 24px;
-  align-items: center;
-  padding: 6px 4px 20px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid #eef2f7;
-}
-
-.chart-wrap {
-  position: relative;
-  min-width: 0;
-}
-
-.chart-center {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  pointer-events: none;
-  text-align: center;
-
-  span {
-    color: #64748b;
-    font-size: 11px;
-  }
-
-  strong {
-    color: #0f172a;
-    font-size: 14px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    max-width: 96px;
-    overflow-wrap: anywhere;
-    line-height: 1.2;
-  }
-}
-
-.chart-side {
-  min-width: 0;
-}
-
-.legend-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-  color: #334155;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.legend-head-note {
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.legend-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
-}
-
-.legend-item {
-  display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
-  grid-template-areas:
-    "swatch name share"
-    "swatch value share";
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 1px;
-  padding: 7px 10px;
-  border: 1px solid #eef2f7;
-  border-radius: 9px;
-  background: #fbfdff;
-  font-size: 12px;
-  color: #334155;
-  min-width: 0;
-
-  &:hover {
-    background: #f4f8ff;
-    border-color: #dbe6f4;
-  }
-}
-
-.legend-swatch {
-  grid-area: swatch;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-}
-
-.legend-name {
-  grid-area: name;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.legend-value {
-  grid-area: value;
-  color: #0f172a;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.legend-share {
-  grid-area: share;
-  align-self: center;
-  color: #64748b;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -1951,8 +1696,8 @@ onMounted(() => {
   padding-top: 8px;
 }
 
-.account-token-table {
-  min-width: 420px;
+.account-composition {
+  margin-top: 4px;
 }
 
 .token-cell {
@@ -2295,13 +2040,6 @@ onMounted(() => {
   }
 }
 
-.muted {
-  color: #94a3b8;
-  font-size: 12px;
-  text-align: center;
-  padding: 24px 0;
-}
-
 .report-details {
   margin-top: 18px;
   padding: 0;
@@ -2382,11 +2120,6 @@ onMounted(() => {
     align-items: stretch;
   }
 
-  .composition-visual {
-    grid-template-columns: minmax(200px, 230px) minmax(0, 1fr);
-    gap: 18px;
-  }
-
   .liability-summary {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -2411,11 +2144,6 @@ onMounted(() => {
   .toolbar-right {
     width: 100%;
     justify-content: space-between;
-  }
-
-  .composition-visual {
-    grid-template-columns: 1fr;
-    gap: 12px;
   }
 
   .hero {
@@ -2451,14 +2179,6 @@ onMounted(() => {
 
   .composition-total-main strong {
     font-size: 21px;
-  }
-
-  .legend-list {
-    grid-template-columns: 1fr;
-  }
-
-  .legend-item {
-    padding: 7px 9px;
   }
 
   .token-change-grid {

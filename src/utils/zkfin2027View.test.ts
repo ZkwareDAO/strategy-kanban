@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   accountDisplayName,
   buildAccountChartSlices,
+  buildAccountTokenChart,
   buildAccountViews,
   buildLiabilityBreakdown,
   buildTokenChartSlices,
@@ -242,6 +243,29 @@ describe('r5 <10U 过滤与分账号视图', () => {
     expect(slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
     expect(slices.every((slice) => slice.value > 0)).toBe(true)
     expect(buildAccountChartSlices(buildAccountViews([accounts[11]], '0'))).toEqual([])
+  })
+
+  it('buildAccountTokenChart：Top8 取 ≥10U，<10U 隐藏并并入其他、占比合计 100%', () => {
+    const tokens = [
+      ...Array.from({ length: 10 }, (_, index) => token(`t${index + 1}`, String((10 - index) * 20))),
+      token('small', '5.00'),
+      token('zero', '0.00'),
+    ]
+    const { rows } = buildTokenShareRows(tokens, String(1105))
+    const chart = buildAccountTokenChart(rows, '1105.00')
+    expect(chart.hiddenCount).toBe(2)
+    expect(chart.slices.slice(0, 8).map((slice) => slice.name)).toEqual([
+      't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8',
+    ])
+    expect(chart.slices[8]).toMatchObject({
+      name: '其他',
+      fullName: '其他 3 个代币',
+      value: 65,
+      color: OTHER_SLICE_COLOR,
+    })
+    expect(chart.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
+    expect(chart.slices.every((slice) => slice.value >= 10)).toBe(true)
+    expect(buildAccountTokenChart([], '100')).toEqual({ slices: [], hiddenCount: 0 })
   })
 })
 

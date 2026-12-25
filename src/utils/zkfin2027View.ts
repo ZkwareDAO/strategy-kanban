@@ -224,6 +224,59 @@ export interface AccountView {
   tokenRows: TokenShareRow[]
   visibleTokens: TokenShareRow[]
   hiddenTokenCount: number
+  tokenChartSlices: TokenChartSlice[]
+  tokenChartHiddenCount: number
+}
+
+export interface AccountTokenChart {
+  slices: TokenChartSlice[]
+  hiddenCount: number
+}
+
+/**
+ * 账号内代币环形图：仅 ≥10U 且有正价值的代币进入 Top 8 图例；
+ * <10U 项计入「已隐藏 N 项」且其正价值合并进「其他」，保证图合计与账号小计一致。
+ */
+export function buildAccountTokenChart(
+  rows: TokenShareRow[],
+  totalU: string | null,
+  topN = TOKEN_CHART_TOP_N,
+): AccountTokenChart {
+  const total = parseNumericText(totalU)
+  const positive = rows.filter((row) => (row.value ?? 0) > 0)
+  const positiveSum = positive.reduce((sum, row) => sum + (row.value as number), 0)
+  const denominator = total !== null && total > 0 ? total : positiveSum
+  const hiddenCount = rows.filter(
+    (row) => row.value !== null && row.value < MIN_TOKEN_VALUE_U,
+  ).length
+  if (!(denominator > 0)) return { slices: [], hiddenCount }
+  const limit = Math.min(Math.max(1, topN), TOKEN_CHART_COLORS.length)
+  const eligible = [...positive]
+    .filter((row) => (row.value as number) >= MIN_TOKEN_VALUE_U)
+    .sort((a, b) => (b.value as number) - (a.value as number))
+  const top = eligible.slice(0, limit)
+  const topSet = new Set(top)
+  const rest = positive.filter((row) => !topSet.has(row))
+  const slices: TokenChartSlice[] = top.map((row, index) => ({
+    key: `acct-token-${index}-${row.token}`,
+    name: shortTokenName(row.token || '—'),
+    fullName: row.token || '—',
+    value: row.value as number,
+    share: (row.value as number) / denominator,
+    color: TOKEN_CHART_COLORS[index],
+  }))
+  const otherValue = rest.reduce((sum, row) => sum + (row.value as number), 0)
+  if (otherValue > 0) {
+    slices.push({
+      key: 'acct-token-other',
+      name: '其他',
+      fullName: `其他 ${rest.length} 个代币`,
+      value: otherValue,
+      share: otherValue / denominator,
+      color: OTHER_SLICE_COLOR,
+    })
+  }
+  return { slices, hiddenCount }
 }
 
 export function accountDisplayName(account: Pick<AccountView, 'source' | 'venue' | 'account'>): string {
@@ -298,6 +351,7 @@ export function buildAccountViews(
     })
     const { visible, hiddenCount } = splitRowsByMinValue(sorted)
     const total = parseNumericText(account.totalU)
+    const tokenChart = buildAccountTokenChart(sorted, account.totalU)
     return {
       key: `${index}-${account.source ?? ''}-${account.venue ?? ''}-${account.account ?? ''}-${account.address ?? ''}`,
       source: account.source,
@@ -310,6 +364,8 @@ export function buildAccountViews(
       tokenRows: sorted,
       visibleTokens: visible,
       hiddenTokenCount: hiddenCount,
+      tokenChartSlices: tokenChart.slices,
+      tokenChartHiddenCount: tokenChart.hiddenCount,
       order: index,
     }
   })

@@ -409,18 +409,34 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     const firstDetails = cards[0].find('details.account-details')
     expect(firstDetails.attributes('open')).toBeUndefined()
-    expect(firstDetails.findAll('tbody tr')).toHaveLength(1)
-    expect(firstDetails.text()).toContain('btc')
+    expect(firstDetails.find('.table-wrap').exists()).toBe(false)
+    expect(firstDetails.findAll('.legend-item')).toHaveLength(1)
+    expect(firstDetails.find('.legend-item').text()).toContain('btc')
+    expect(firstDetails.find('.legend-item').text()).toContain('800,000.00')
+    expect(firstDetails.find('.legend-item').text()).toContain('100.00%')
+    expect(firstDetails.find('.chart-center').text()).toContain('账号小计 (U)')
+    expect(firstDetails.find('.chart-center').text()).toContain('800,000.00')
+    const firstChart = firstDetails.findComponent({ name: 'EChartPanel' })
+    expect(firstChart.exists()).toBe(true)
+    const firstOption = firstChart.props('option') as { series: Array<{ type: string; data: Array<{ name: string; value: number }> }> }
+    expect(firstOption.series[0].type).toBe('pie')
+    expect(firstOption.series[0].data).toEqual([{ name: 'btc', value: 800000 }])
 
     const secondDetails = cards[1].find('details.account-details')
     expect(secondDetails.text()).toContain('代币明细（3 项）')
-    expect(secondDetails.find('.hidden-hint').text()).toBe('已隐藏 1 项（价值 <10U）')
-    expect(secondDetails.findAll('tbody tr')).toHaveLength(2)
-    expect(secondDetails.text()).toContain('ada')
+    expect(secondDetails.find('.hidden-hint').text()).toBe('已隐藏 1 项 <10U')
+    expect(secondDetails.find('.table-wrap').exists()).toBe(false)
+    expect(secondDetails.findAll('.legend-item').map((item) => item.find('.legend-name').text())).toEqual([
+      'eth', 'ada', '其他',
+    ])
+    expect(secondDetails.findAll('.legend-item').map((item) => item.find('.legend-value').text())).toEqual([
+      '303,824.34', '100.00', '5.00',
+    ])
     expect(secondDetails.text()).not.toContain('tiny')
 
     const emptyDetails = cards[2].find('details.account-details')
     expect(emptyDetails.text()).toContain('暂无代币明细')
+    expect(emptyDetails.findAll('.legend-item')).toHaveLength(0)
   })
 
   it('点击 btc 行展开变化明细：昨日与近 7 日（仅 3 日可用），再点收起', async () => {
