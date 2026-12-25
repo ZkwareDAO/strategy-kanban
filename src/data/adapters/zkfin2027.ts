@@ -189,6 +189,7 @@ export function parseZkfin2027Report(raw: unknown): Zkfin2027Report {
     totals: parseTotals(source.totals),
     liabilities: parseLiabilities(source.liabilities),
     selfServiceBalance: parseSelfServiceBalance(source.self_service_balance),
+    pmMainBalance: parseSelfServiceBalance(source.pm_main_balance),
     accounts: parseAccounts(source.accounts),
   }
 }

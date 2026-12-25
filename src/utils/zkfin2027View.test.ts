@@ -9,8 +9,10 @@ import {
   buildTokenChartSlices,
   buildTokenHistoryDetail,
   buildTokenShareRows,
+  buildTokenYesterdayChanges,
   computeQuantityChange,
   escapeHtml,
+  formatDecimalText,
   formatMoneyText,
   formatQuantitySigned,
   formatQuantityValue,
@@ -19,6 +21,8 @@ import {
   selectHistoryDates,
   shortTokenName,
   splitRowsByMinValue,
+  tokenChartLabel,
+  tokenDisplayName,
   TOKEN_CHART_COLORS,
   OTHER_SLICE_COLOR,
 } from './zkfin2027View'
@@ -54,6 +58,27 @@ describe('zkfin2027View 格式化', () => {
     expect(shortTokenName('7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1'))
       .toBe('7wbsae…c3t1')
   })
+
+  it('tokenDisplayName 短符号大写，超长地址保持原文', () => {
+    expect(tokenDisplayName('btc')).toBe('BTC')
+    expect(tokenDisplayName('usdt')).toBe('USDT')
+    expect(tokenDisplayName('')).toBe('—')
+    expect(tokenDisplayName(null)).toBe('—')
+    expect(tokenDisplayName('7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1'))
+      .toBe('7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1')
+    expect(tokenChartLabel('eth')).toBe('ETH')
+    expect(tokenChartLabel('7wbsaevqow9hlsazpvcdnsqssd9urgmhh2eortaac3t1')).toBe('7wbsae…c3t1')
+  })
+
+  it('formatDecimalText 千分位 + 最多 8 位小数，极小数不丢精度', () => {
+    expect(formatDecimalText('443127.009526431724905801')).toBe('443,127.00952643')
+    expect(formatDecimalText('6.45448512')).toBe('6.45448512')
+    expect(formatDecimalText('49418')).toBe('49,418')
+    expect(formatDecimalText('0.000000001')).toBe('0.000000001')
+    expect(formatDecimalText('0')).toBe('0')
+    expect(formatDecimalText(null)).toBe('—')
+    expect(formatDecimalText('bad')).toBe('bad')
+  })
 })
 
 describe('buildTokenShareRows / buildTokenChartSlices', () => {
@@ -84,7 +109,7 @@ describe('buildTokenShareRows / buildTokenChartSlices', () => {
     const slices = buildTokenChartSlices(rows, total)
     expect(slices).toHaveLength(9)
     expect(slices.slice(0, 8).map((slice) => slice.name)).toEqual([
-      't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8',
+      'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8',
     ])
     expect(slices[8]).toMatchObject({ name: '其他', fullName: '其他 3 个代币', value: 600, color: OTHER_SLICE_COLOR })
     expect(slices.slice(0, 8).map((slice) => slice.color)).toEqual([...TOKEN_CHART_COLORS])
@@ -99,7 +124,7 @@ describe('buildTokenShareRows / buildTokenChartSlices', () => {
       token('ada', '0.00'),
     ], '1000.00')
     const slices = buildTokenChartSlices(rows, total)
-    expect(slices.map((slice) => slice.name)).toEqual(['btc', 'eth'])
+    expect(slices.map((slice) => slice.name)).toEqual(['BTC', 'ETH'])
 
     const zero = buildTokenShareRows([token('ada', '0.00')], '0.00')
     expect(buildTokenChartSlices(zero.rows, zero.total)).toEqual([])
@@ -256,7 +281,7 @@ describe('r5 <10U 过滤与分账号视图', () => {
     const chart = buildAccountTokenChart(rows, '1105.00')
     expect(chart.hiddenCount).toBe(2)
     expect(chart.slices.slice(0, 8).map((slice) => slice.name)).toEqual([
-      't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8',
+      'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8',
     ])
     expect(chart.slices[8]).toMatchObject({
       name: '其他',
@@ -405,5 +430,25 @@ describe('r5 代币历史变化', () => {
     })
     expect(missingToken.previousChange.delta).toBeNull()
     expect(missingToken.windowChange.delta).toBeNull()
+  })
+})
+
+describe('buildTokenYesterdayChanges', () => {
+  it('无昨日持仓返回空 map；按数量计算 delta/pct 并忽略昨日缺失代币', () => {
+    const { rows } = buildTokenShareRows([
+      token('btc', '120', { quantity: '12' }),
+      token('eth', '40', { quantity: '4' }),
+      token('new', '5', { quantity: '5' }),
+    ], '200')
+    expect(buildTokenYesterdayChanges(rows, null).size).toBe(0)
+    const changes = buildTokenYesterdayChanges(rows, [
+      token('btc', '100', { quantity: '10' }),
+      token('eth', '40', { quantity: '4' }),
+      token('old', '10', { quantity: '1' }),
+    ])
+    expect(changes.get('btc')).toEqual({ delta: 2, pct: 0.2 })
+    expect(changes.get('eth')).toEqual({ delta: 0, pct: 0 })
+    expect(changes.has('new')).toBe(false)
+    expect(changes.has('old')).toBe(false)
   })
 })

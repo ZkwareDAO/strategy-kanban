@@ -127,6 +127,31 @@ function rawReport() {
         },
       ],
     },
+    pm_main_balance: {
+      exchange: 'polymarket',
+      account: 'pm_main',
+      instrument_type: 'spot',
+      source: 'trading-service/balance',
+      endpoint: '/api/v1/exchange/balance',
+      collected_at: '2026-12-25T16:54:30+08:00',
+      ok: true,
+      http_status: 200,
+      code: 0,
+      message: 'success',
+      reason: null,
+      error_kind: null,
+      server_time_ms: 1798188871623,
+      balances: [
+        {
+          currency: 'USDC',
+          equity: '0',
+          available: '0',
+          margin_used: null,
+          unrealized_pnl: null,
+          update_ms: null,
+        },
+      ],
+    },
     accounts: [] as Array<Record<string, unknown>>,
   }
 }
@@ -232,35 +257,32 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(option.series[0].type).toBe('pie')
     expect(option.series[0].data).toHaveLength(9)
     expect(option.series[0].data.map((item) => item.name)).toEqual([
-      'btc', 'fil', 'max', 'eth', 'hkd', 'usd', 'cny', 'usdt', '其他',
+      'BTC', 'FIL', 'MAX', 'ETH', 'HKD', 'USD', 'CNY', 'USDT', '其他',
     ])
     expect(option.series[0].data.reduce((sum, item) => sum + item.value, 0)).toBeCloseTo(1103924.34, 2)
     expect(option.series[0].data[8].value).toBeCloseTo(41148.92, 2)
     const tooltip = option.tooltip.formatter({ dataIndex: 0 })
-    expect(tooltip).toContain('btc')
+    expect(tooltip).toContain('BTC')
     expect(tooltip).toContain('价值 U：318,967.75')
     expect(tooltip).toContain('占比：28.89%')
 
     const legendItems = wrapper.findAll('.legend-item')
     expect(legendItems).toHaveLength(9)
-    expect(legendItems[0].text()).toContain('btc')
+    expect(legendItems[0].text()).toContain('BTC')
     expect(legendItems[0].text()).toContain('318,967.75')
     expect(legendItems[0].text()).toContain('28.89%')
     expect(legendItems[8].text()).toContain('其他')
     expect(legendItems[8].text()).toContain('41,148.92')
+    // 总资产已在 hero 展示，环形图中心不再重复
+    expect(wrapper.find('.composition-panel .chart-center').exists()).toBe(false)
 
-    // 合计卡常显；34 行明细默认折叠
-    const totalCard = wrapper.find('.composition-total')
-    expect(totalCard.text()).toContain('合计 U')
-    expect(totalCard.text()).toContain('总资产')
-    expect(totalCard.find('[data-metric="composition-total"]').text()).toBe('1,103,924.34')
-    expect(totalCard.text()).toContain('占比 100.00%')
-    expect(totalCard.text()).toContain('USDT 口径即价值 U')
+    // 合计卡已移除；34 行明细默认折叠
+    expect(wrapper.find('.composition-total').exists()).toBe(false)
     const tokenDetails = wrapper.find('details.token-details')
     expect(tokenDetails.exists()).toBe(true)
     expect(tokenDetails.attributes('open')).toBeUndefined()
     expect(tokenDetails.find('summary').text()).toContain('分代币明细（36 项）')
-    expect(tokenDetails.find('summary').text()).toContain('点击展开 / 收起')
+    expect(tokenDetails.find('summary').text()).toContain('点击展开 / 收起代币明细表')
     expect(tokenDetails.find('.token-table').exists()).toBe(true)
   })
 
@@ -278,31 +300,75 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const rows = () => wrapper.findAll('.token-table tbody tr')
     expect(rows()).toHaveLength(13)
     const tokensShown = rows().map((row) => row.findAll('td')[0].text())
-    expect(tokensShown).not.toContain('ada')
-    expect(tokensShown).not.toContain('tiny')
-    expect(tokensShown).toContain('ten')
+    expect(tokensShown).not.toContain('ADA')
+    expect(tokensShown).not.toContain('TINY')
+    expect(tokensShown).toContain('TEN')
     expect(details.find('.hidden-hint').text()).toBe('已隐藏 23 项（价值 <10U）')
 
     const firstRowCells = () => rows()[0].findAll('td').map((cell) => cell.text())
-    expect(firstRowCells()).toEqual(['btc', '6.45448512', '49418', '318,967.75', '28.89%'])
-    const tenRow = rows().find((row) => row.findAll('td')[0].text() === 'ten')
-    expect(tenRow?.findAll('td')[3].text()).toBe('10.00')
+    expect(firstRowCells()).toEqual(['BTC', '6.45448512', '0', '49,418', '318,967.75', '28.89%', '查看明细'])
+    expect(rows()[0].find('.share-bar-fill').attributes('style')).toContain('width: 28.89%')
+    const tenRow = rows().find((row) => row.findAll('td')[0].text() === 'TEN')
+    expect(tenRow?.findAll('td')[4].text()).toBe('10.00')
 
     const totalRow = wrapper.find('.token-table tfoot tr')
     expect(totalRow.findAll('th,td').map((cell) => cell.text())).toEqual([
-      '合计', '—', '—', '1,103,924.34', '100.00%',
+      '合计', '—', '—', '—', '1,103,924.34', '100.00%', '',
     ])
     expect(wrapper.find('[data-metric="token-total"]').text()).toBe('1,103,924.34')
 
     await wrapper.find('.sort-btn').trigger('click')
     expect(wrapper.find('.sort-btn').text()).toContain('↑')
-    expect(firstRowCells()[0]).toBe('ten')
-    expect(firstRowCells()[3]).toBe('10.00')
+    expect(firstRowCells()[0]).toBe('TEN')
+    expect(firstRowCells()[4]).toBe('10.00')
     expect(details.find('.hidden-hint').text()).toBe('已隐藏 23 项（价值 <10U）')
 
     await wrapper.find('.sort-btn').trigger('click')
-    expect(firstRowCells()[0]).toBe('btc')
+    expect(firstRowCells()[0]).toBe('BTC')
     expect(wrapper.find('th[aria-sort="descending"]').exists()).toBe(true)
+
+    const collapseBtn = details.find('.details-foot .details-collapse-btn')
+    expect(collapseBtn.exists()).toBe(true)
+    expect(collapseBtn.text()).toBe('收起代币明细表 ↑')
+    await collapseBtn.trigger('click')
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('昨日余额变化列：正红负绿、无对比占位，变动过的代币排前面', async () => {
+    repository.getIndex.mockResolvedValue({
+      value: { dates: ['2026-12-24', '2026-12-25'], latest: '2026-12-25' },
+      status: 'ok',
+    })
+    const report25 = makeReport()
+    const report24 = makeReport((raw) => {
+      raw.header.date = '2026-12-24'
+      const sol = raw.totals.tokens.find((token) => token.token === 'sol')!
+      sol.quantity = '200'
+      const ten = raw.totals.tokens.find((token) => token.token === 'ten')!
+      ten.quantity = '20'
+    })
+    repository.getReport.mockImplementation(async (date: string) => ({
+      value: date === '2026-12-24' ? report24 : report25,
+      status: 'ok' as const,
+    }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    const rows = () => wrapper.findAll('.token-table tbody tr')
+    expect(rows().map((row) => row.findAll('td')[0].text()).slice(0, 3)).toEqual(['SOL', 'TEN', 'BTC'])
+
+    const solChange = rows()[0].findAll('td')[2]
+    expect(solChange.find('.change-num').text()).toBe('+70.21609263')
+    expect(solChange.find('.change-num').classes()).toContain('positive')
+    expect(solChange.attributes('title')).toBe('相对 2026-12-24')
+
+    const tenChange = rows()[1].findAll('td')[2]
+    expect(tenChange.find('.change-num').text()).toBe('-10')
+    expect(tenChange.find('.change-num').classes()).toContain('negative')
+
+    const btcChange = rows()[2].findAll('td')[2]
+    expect(btcChange.find('.change-num').text()).toBe('0')
+    expect(btcChange.find('.change-num').classes()).toContain('neutral')
   })
 
   it('report 无 accounts 时显示「数据源未提供分账号数据」占位', async () => {
@@ -355,7 +421,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(accountsToggle.element.tagName).toBe('BUTTON')
     expect(accountsToggle.attributes('aria-expanded')).toBe('false')
     expect(accountsToggle.text()).toContain('账号明细（3 个）')
-    expect(accountsToggle.text()).toContain('点击展开')
+    expect(accountsToggle.text()).toContain('点击展开账号卡')
     expect(panel.findAll('.account-card')).toHaveLength(0)
     expect(panel.find('.accounts-grid').exists()).toBe(false)
 
@@ -392,7 +458,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     await accountsToggle.trigger('click')
     expect(accountsToggle.attributes('aria-expanded')).toBe('true')
-    expect(accountsToggle.text()).toContain('点击收起')
+    expect(accountsToggle.text()).toContain('点击收起账号卡')
     const cards = panel.findAll('.account-card')
     expect(cards).toHaveLength(3)
     expect(cards.map((card) => card.find('.account-name').text())).toEqual(['wallet', 'spot-main', 'empty-account'])
@@ -406,7 +472,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(firstDetails.attributes('open')).toBeUndefined()
     expect(firstDetails.find('.table-wrap').exists()).toBe(false)
     expect(firstDetails.findAll('.legend-item')).toHaveLength(1)
-    expect(firstDetails.find('.legend-item').text()).toContain('btc')
+    expect(firstDetails.find('.legend-item').text()).toContain('BTC')
     expect(firstDetails.find('.legend-item').text()).toContain('800,000.00')
     expect(firstDetails.find('.legend-item').text()).toContain('100.00%')
     expect(firstDetails.find('.chart-center').exists()).toBe(false)
@@ -414,19 +480,19 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(firstChart.exists()).toBe(true)
     const firstOption = firstChart.props('option') as { series: Array<{ type: string; data: Array<{ name: string; value: number }> }> }
     expect(firstOption.series[0].type).toBe('pie')
-    expect(firstOption.series[0].data).toEqual([{ name: 'btc', value: 800000 }])
+    expect(firstOption.series[0].data).toEqual([{ name: 'BTC', value: 800000 }])
 
     const secondDetails = cards[1].find('details.account-details')
     expect(secondDetails.text()).toContain('代币明细（3 项）')
     expect(secondDetails.find('.hidden-hint').text()).toBe('已隐藏 1 项 <10U')
     expect(secondDetails.find('.table-wrap').exists()).toBe(false)
     expect(secondDetails.findAll('.legend-item').map((item) => item.find('.legend-name').text())).toEqual([
-      'eth', 'ada', '其他',
+      'ETH', 'ADA', '其他',
     ])
     expect(secondDetails.findAll('.legend-item').map((item) => item.find('.legend-value').text())).toEqual([
       '303,824.34', '100.00', '5.00',
     ])
-    expect(secondDetails.text()).not.toContain('tiny')
+    expect(secondDetails.text()).not.toContain('TINY')
 
     const emptyDetails = cards[2].find('details.account-details')
     expect(emptyDetails.text()).toContain('暂无代币明细')
@@ -434,7 +500,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     await accountsToggle.trigger('click')
     expect(accountsToggle.attributes('aria-expanded')).toBe('false')
-    expect(accountsToggle.text()).toContain('点击展开')
+    expect(accountsToggle.text()).toContain('点击展开账号卡')
     expect(panel.findAll('.account-card')).toHaveLength(0)
     expect(panel.find('.accounts-grid').exists()).toBe(false)
   })
@@ -511,7 +577,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       status: 'ok' as const,
     }))
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     expect(btcRow.attributes('aria-expanded')).toBe('false')
 
     await btcRow.trigger('click')
@@ -609,7 +675,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       ]
     }))
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     await btcRow.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -621,7 +687,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const items = section.findAll('.token-account-list li')
     expect(items).toHaveLength(4)
     expect(items[0].text()).toContain('cex / binance / main')
-    expect(items[0].text()).toContain('数量 6.0')
+    expect(items[0].find('.token-account-qty').text()).toBe('数量 6')
     expect(items[0].text()).toContain('600.00 U')
     expect(items[0].text()).toContain('60.00%')
     expect(items[1].text()).toContain('chain / ethereum / eth_wallet_main')
@@ -661,7 +727,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
   it('代币变化弹窗支持关闭按钮 / Esc / 遮罩关闭', async () => {
     mockReady()
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
 
     await btcRow.trigger('click')
     await flushPromises()
@@ -686,7 +752,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
   it('代币行支持键盘 Enter/Space 展开与收起（aria-expanded）', async () => {
     mockReady()
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     expect(btcRow.attributes('tabindex')).toBe('0')
     expect(btcRow.attributes('aria-expanded')).toBe('false')
 
@@ -718,7 +784,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       status: date === '2026-12-22' ? 'missing' as const : 'ok' as const,
     }))
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     await btcRow.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -738,7 +804,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     })
     repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
     const wrapper = await mountPage()
-    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('btc'))!
+    const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     await btcRow.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -746,6 +812,9 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(detail.text()).toContain('仅 1 日可用')
     expect(detail.text()).toContain('暂无历史对比')
     expect(detail.find('.token-modal-chart').text()).toContain('暂无历史对比')
+    const changeCell = wrapper.find('.token-table .token-row .change-cell')
+    expect(changeCell.text()).toBe('—')
+    expect(changeCell.attributes('title')).toBe('暂无历史对比')
   })
 
   it('负债先总后明细：拆分 281,270.41 / 71,461.41 与占比，明细默认折叠可展开 23 项', async () => {
@@ -767,11 +836,16 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(details.exists()).toBe(true)
     expect(details.attributes('open')).toBeUndefined()
     expect(details.find('summary').text()).toContain('负债明细（23 项）')
+    expect(details.find('.summary-hint').text()).toBe('点击展开 / 收起负债明细')
     expect(details.findAll('.liabilities-table tbody tr')).toHaveLength(23)
     expect(details.findAll('.liabilities-table tbody tr').filter((row) => row.text().includes('负余额'))).toHaveLength(3)
     expect(details.find('.liabilities-table').text()).toContain('CJH')
     expect(details.find('.liabilities-table thead').text()).toContain('数量')
     expect(details.find('[data-metric="liabilities-table-total"]').text()).toBe('352,731.82')
+    const collapseBtn = details.find('.details-foot .details-collapse-btn')
+    expect(collapseBtn.text()).toBe('收起负债明细 ↑')
+    await collapseBtn.trigger('click')
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
   })
 
   it('未定价代币与自服务余额标注不计入总资产，自服务 ok=false 展示降级消息', async () => {
@@ -793,6 +867,66 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(selfService.text()).toContain('71505.345')
     expect(selfService.text()).toContain('余额读取降级')
     expect(selfService.text()).toContain('upstream timeout')
+  })
+
+  it('Polymarket 余额独立区块展示 pm_main，0 显示 0、null 显示占位，且不计入总资产/负债', async () => {
+    mockReady()
+    const wrapper = await mountPage()
+    const pm = wrapper.find('.pm-main-panel')
+    expect(pm.exists()).toBe(true)
+    expect(pm.attributes('aria-label')).toBe('Polymarket 余额')
+    expect(pm.text()).toContain('不计入总资产 / 负债')
+    expect(pm.text()).toContain('polymarket')
+    expect(pm.text()).toContain('pm_main')
+    expect(pm.text()).toContain('spot')
+    expect(pm.text()).toContain('2026-12-25T16:54:30+08:00')
+    const cells = pm.findAll('.compact-table tbody tr')[0].findAll('td').map((cell) => cell.text())
+    expect(cells).toEqual(['USDC', '0', '0', '—', '—'])
+    expect(wrapper.find('.hero').find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
+    expect(wrapper.find('.hero').find('[data-metric="total-liabilities"]').text()).toBe('352,731.82')
+    expect(wrapper.find('.hero').find('[data-metric="net-assets"]').text()).toBe('751,192.52')
+    const html = wrapper.html()
+    expect(html.indexOf('自服务余额')).toBeLessThan(html.indexOf('Polymarket 余额'))
+    expect(html.indexOf('Polymarket 余额')).toBeLessThan(html.indexOf('报告信息与配置'))
+  })
+
+  it('pm_main ok=false 展示 message/reason 降级；余额不计入合计与图', async () => {
+    mockReady(makeReport((raw) => {
+      raw.pm_main_balance.ok = false
+      raw.pm_main_balance.message = 'polymarket upstream timeout'
+      raw.pm_main_balance.reason = 'upstream_timeout'
+      raw.pm_main_balance.http_status = 504
+      raw.pm_main_balance.balances = [{
+        currency: 'USDC',
+        equity: '999999',
+        available: '999999',
+        margin_used: null,
+        unrealized_pnl: null,
+        update_ms: null,
+      }]
+    }))
+    const wrapper = await mountPage()
+    const pm = wrapper.find('.pm-main-panel')
+    expect(pm.find('.alert-danger').text()).toContain('余额读取降级')
+    expect(pm.find('.alert-danger').text()).toContain('polymarket upstream timeout')
+    expect(pm.find('.alert-danger').text()).toContain('upstream_timeout')
+    expect(pm.find('.compact-table tbody').text()).toContain('999999')
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
+    expect(wrapper.find('[data-metric="token-total"]').text()).toBe('1,103,924.34')
+    const option = wrapper.findComponent({ name: 'EChartPanel' }).props('option') as {
+      series: Array<{ data: Array<{ value: number }> }>
+    }
+    expect(option.series[0].data.reduce((sum, item) => sum + item.value, 0)).toBeCloseTo(1103924.34, 2)
+    expect(wrapper.find('.accounts-panel').text()).toContain('数据源未提供分账号数据')
+  })
+
+  it('旧报告缺少 pm_main_balance 字段显示占位不报错', async () => {
+    mockReady(makeReport((raw) => {
+      (raw as { pm_main_balance?: unknown }).pm_main_balance = undefined
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.pm-main-panel').text()).toContain('暂无 pm_main 数据')
+    expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,103,924.34')
   })
 
   it('切换日期重新读取对应报告并重置排序与 sha 展开状态', async () => {
@@ -825,7 +959,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(repository.getReport).toHaveBeenLastCalledWith('2026-12-24')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-24')
     expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,039,658.28')
     expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('757,096.87')
     expect(wrapper.find('.top-toolbar').text()).toContain('2230')
@@ -960,8 +1094,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('—')
     expect(wrapper.find('[data-metric="liabilities-total"]').text()).toBe('—')
-    expect(wrapper.find('[data-metric="composition-total"]').text()).toBe('—')
-    expect(wrapper.find('.composition-total').text()).toContain('占比 —')
+    expect(wrapper.find('[data-metric="token-total"]').text()).toBe('—')
     expect(wrapper.find('details.token-details summary').text()).toContain('分代币明细（0 项）')
     expect(wrapper.text()).toContain('暂无可视化数据')
     expect(wrapper.text()).toContain('暂无代币明细')
@@ -970,6 +1103,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(wrapper.text()).toContain('暂无负债明细')
     expect(wrapper.find('.unpriced-panel').exists()).toBe(false)
     expect(wrapper.text()).toContain('暂无自服务余额数据')
+    expect(wrapper.find('.pm-main-panel').text()).toContain('暂无 pm_main 数据')
     expect(wrapper.find('.report-details').exists()).toBe(true)
   })
 })

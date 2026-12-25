@@ -4,7 +4,7 @@ import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
 import DonutShareChart from '@/components/charts/DonutShareChart.vue'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
-import type { Zkfin2027Report } from '@/models/zkfin2027'
+import type { Zkfin2027Report, Zkfin2027Token } from '@/models/zkfin2027'
 import { mapWithConcurrency } from '@/utils/concurrency'
 import { formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
 import {
@@ -16,7 +16,9 @@ import {
   buildTokenAccountDistribution,
   buildTokenHistoryDetail,
   buildTokenShareRows,
+  buildTokenYesterdayChanges,
   escapeHtml,
+  formatDecimalText,
   formatMoneyNumber,
   formatMoneyText,
   formatQuantitySigned,
@@ -26,6 +28,7 @@ import {
   parseNumericText,
   selectHistoryDates,
   splitRowsByMinValue,
+  tokenDisplayName,
 } from '@/utils/zkfin2027View'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error'
@@ -45,6 +48,8 @@ const showFullSha = ref(false)
 const showAccountCards = ref(false)
 const expandedToken = ref<string | null>(null)
 const tokenModalRef = ref<HTMLElement | null>(null)
+const tokenDetailsRef = ref<HTMLDetailsElement | null>(null)
+const liabilityDetailsRef = ref<HTMLDetailsElement | null>(null)
 let lastFocusedRow: HTMLElement | null = null
 const historyStatus = ref<'idle' | 'loading' | 'ready'>('idle')
 const historyReports = ref<Record<string, Zkfin2027Report>>({})
@@ -62,11 +67,38 @@ const liabilities = computed(
   () => report.value?.liabilities ?? { items: [], totalU: null, pending: false },
 )
 const selfService = computed(() => report.value?.selfServiceBalance ?? null)
+const pmMainBalance = computed(() => report.value?.pmMainBalance ?? null)
 
 const tokenView = computed(() => buildTokenShareRows(tokens.value, report.value?.totals.totalAssetsU ?? null))
+const previousDayDate = computed<string | null>(() => {
+  if (!report.value || !selectedDate.value || historyStatus.value !== 'ready') return null
+  const currentDate = report.value.header.date ?? selectedDate.value
+  return historyValidDates.value
+    .filter((date) => date < currentDate)
+    .sort()
+    .at(-1) ?? null
+})
+const tokenYesterdayChanges = computed(() => {
+  const previousDate = previousDayDate.value
+  const previousTokens: Zkfin2027Token[] | null = previousDate
+    ? historyReports.value[previousDate]?.totals.tokens ?? null
+    : null
+  return buildTokenYesterdayChanges(tokenView.value.rows, previousTokens)
+})
+function yesterdayDelta(token: string): number | null {
+  return tokenYesterdayChanges.value.get(token)?.delta ?? null
+}
 const sortedTokenRows = computed(() => {
   const factor = sortDirection.value === 'desc' ? -1 : 1
+  const changed = (token: string) => {
+    const delta = yesterdayDelta(token)
+    return delta !== null && delta !== 0
+  }
   return [...tokenView.value.rows].sort((a, b) => {
+    const aChanged = changed(a.token)
+    const bChanged = changed(b.token)
+    // 昨日有变动的代币优先展示
+    if (aChanged !== bChanged) return aChanged ? -1 : 1
     if (a.value === null && b.value === null) return 0
     // 缺失值始终排最后，避免被当成 0 值
     if (a.value === null) return 1
@@ -212,8 +244,21 @@ function show(raw: string | null | undefined): string {
   return raw === null || raw === undefined || raw === '' ? '—' : raw
 }
 
+function yesterdayChangeText(token: string): string {
+  return historyStatus.value === 'ready' ? formatQuantitySigned(yesterdayDelta(token)) : '…'
+}
+
+function yesterdayChangeTitle(): string {
+  if (historyStatus.value !== 'ready') return '正在读取历史数据'
+  return previousDayDate.value ? `相对 ${previousDayDate.value}` : '暂无历史对比'
+}
+
 function shortShaText(sha: string): string {
   return sha.length > 12 ? sha.slice(0, 12) : sha
+}
+
+function collapseDetails(target: HTMLDetailsElement | null) {
+  if (target) target.open = false
 }
 
 function barWidth(share: number | null): string {
@@ -360,6 +405,7 @@ async function loadReport(date: string) {
   }
   report.value = result.value
   reportStatus.value = 'ready'
+  void ensureHistoryLoaded()
 }
 
 function onDateChange(event: Event) {
@@ -412,7 +458,7 @@ async function refreshData(manual = false) {
       historyReports.value = {}
       historyValidDates.value = []
       historySequence += 1
-      if (expandedToken.value) void ensureHistoryLoaded()
+      void ensureHistoryLoaded()
     }
   } finally {
     refreshing.value = false
@@ -550,23 +596,13 @@ onMounted(() => {
             legend-note="Top 8 与「其他」"
             value-label="价值 U"
             empty-text="暂无可视化数据"
+            hide-center
           />
 
-          <div class="composition-total">
-            <div class="composition-total-main">
-              <span class="composition-total-label">合计 U · 总资产</span>
-              <strong data-metric="composition-total">{{ formatMoneyText(report.totals.totalAssetsU) }}</strong>
-            </div>
-            <div class="composition-total-meta">
-              <span class="composition-total-share">占比 {{ tokenTotalShare }}</span>
-              <span class="composition-total-note">USDT 口径即价值 U，明细可展开查看</span>
-            </div>
-          </div>
-
-          <details class="token-details">
+          <details ref="tokenDetailsRef" class="token-details">
             <summary>
               <span>分代币明细（{{ tokens.length }} 项）</span>
-              <span class="summary-hint">点击展开 / 收起</span>
+              <span class="summary-hint">点击展开 / 收起代币明细表</span>
             </summary>
             <div class="table-wrap details-table-wrap">
               <table class="data-table token-table">
@@ -574,6 +610,7 @@ onMounted(() => {
                   <tr>
                     <th scope="col">代币</th>
                     <th scope="col" class="num">数量</th>
+                    <th scope="col" class="num">昨日余额变化</th>
                     <th scope="col" class="num">价格 (U)</th>
                     <th scope="col" class="num" :aria-sort="sortAria">
                       <button type="button" class="sort-btn" :title="sortTitle" @click="toggleValueSort">
@@ -581,14 +618,15 @@ onMounted(() => {
                       </button>
                     </th>
                     <th scope="col" class="num">占比</th>
+                    <th scope="col" class="action-col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="sortedTokenRows.length === 0">
-                    <td colspan="5" class="empty-cell">暂无代币明细</td>
+                    <td colspan="7" class="empty-cell">暂无代币明细</td>
                   </tr>
                   <tr v-else-if="visibleTokenRows.length === 0">
-                    <td colspan="5" class="empty-cell">暂无可展示代币（价值均 &lt;10U）</td>
+                    <td colspan="7" class="empty-cell">暂无可展示代币（价值均 &lt;10U）</td>
                   </tr>
                   <tr
                     v-for="(row, index) in visibleTokenRows"
@@ -598,16 +636,27 @@ onMounted(() => {
                     tabindex="0"
                     role="button"
                     :aria-expanded="expandedToken === row.token ? 'true' : 'false'"
-                    :aria-label="`${row.token} 余额变化明细`"
+                    :aria-label="`${tokenDisplayName(row.token)} 余额变化明细`"
                     @click="toggleToken(row.token, $event)"
                     @keydown.enter.prevent="toggleToken(row.token, $event)"
                     @keydown.space.prevent="toggleToken(row.token, $event)"
                   >
-                    <td class="token-cell">{{ show(row.token) }}</td>
-                    <td class="num">{{ show(row.quantity) }}</td>
-                    <td class="num">{{ show(row.priceU) }}</td>
+                    <td class="token-cell">{{ tokenDisplayName(row.token) }}</td>
+                    <td class="num">{{ formatDecimalText(row.quantity) }}</td>
+                    <td class="num change-cell" :title="yesterdayChangeTitle()">
+                      <span class="change-num" :class="trendClass(yesterdayDelta(row.token))">
+                        {{ yesterdayChangeText(row.token) }}
+                      </span>
+                    </td>
+                    <td class="num">{{ formatDecimalText(row.priceU) }}</td>
                     <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
-                    <td class="num">{{ formatSharePercent(row.share) }}</td>
+                    <td class="num share-cell">
+                      <span class="share-bar" aria-hidden="true">
+                        <span class="share-bar-fill" :style="{ width: barWidth(row.share) }"></span>
+                      </span>
+                      <span>{{ formatSharePercent(row.share) }}</span>
+                    </td>
+                    <td class="action-cell"><span class="row-detail-hint" aria-hidden="true">查看明细</span></td>
                   </tr>
                 </tbody>
                 <tfoot>
@@ -615,10 +664,12 @@ onMounted(() => {
                     <th scope="row">合计</th>
                     <td class="num">—</td>
                     <td class="num">—</td>
+                    <td class="num">—</td>
                     <td class="num value-cell" data-metric="token-total">
                       {{ formatMoneyText(report.totals.totalAssetsU) }}
                     </td>
                     <td class="num">{{ tokenTotalShare }}</td>
+                    <td class="action-cell"></td>
                   </tr>
                 </tfoot>
               </table>
@@ -626,6 +677,15 @@ onMounted(() => {
             <p v-if="hiddenTokenCount > 0" class="hidden-hint">
               已隐藏 {{ hiddenTokenCount }} 项（价值 &lt;10U）
             </p>
+            <div class="details-foot">
+              <button
+                type="button"
+                class="details-collapse-btn"
+                @click="collapseDetails(tokenDetailsRef)"
+              >
+                收起代币明细表 ↑
+              </button>
+            </div>
           </details>
         </section>
 
@@ -663,7 +723,7 @@ onMounted(() => {
                 @click="showAccountCards = !showAccountCards"
               >
                 <span>账号明细（{{ accountViews.length }} 个）</span>
-                <span class="summary-hint">{{ showAccountCards ? '点击收起' : '点击展开' }}</span>
+                <span class="summary-hint">{{ showAccountCards ? '点击收起账号卡' : '点击展开账号卡' }}</span>
               </button>
               <div v-if="showAccountCards" id="accounts-grid" class="accounts-grid">
               <article v-for="account in accountViews" :key="account.key" class="account-card">
@@ -686,7 +746,7 @@ onMounted(() => {
                 <details class="account-details">
                   <summary>
                     <span>代币明细（{{ account.tokenRows.length }} 项）</span>
-                    <span class="summary-hint">点击展开 / 收起</span>
+                    <span class="summary-hint">点击展开 / 收起代币占比图</span>
                   </summary>
                   <div class="account-composition">
                     <DonutShareChart
@@ -753,10 +813,10 @@ onMounted(() => {
             liabilities.pending = true：负债明细尚未完整。
           </p>
 
-          <details class="liability-details">
+          <details ref="liabilityDetailsRef" class="liability-details">
             <summary>
               <span>负债明细（{{ liabilities.items.length }} 项）</span>
-              <span class="summary-hint">点击展开 / 收起</span>
+              <span class="summary-hint">点击展开 / 收起负债明细</span>
             </summary>
             <div class="table-wrap details-table-wrap">
               <table class="data-table liabilities-table">
@@ -799,6 +859,15 @@ onMounted(() => {
                   </tr>
                 </tfoot>
               </table>
+            </div>
+            <div class="details-foot">
+              <button
+                type="button"
+                class="details-collapse-btn"
+                @click="collapseDetails(liabilityDetailsRef)"
+              >
+                收起负债明细 ↑
+              </button>
             </div>
           </details>
         </section>
@@ -889,6 +958,76 @@ onMounted(() => {
           </section>
         </div>
 
+        <section class="panel pm-main-panel" aria-label="Polymarket 余额">
+          <header class="panel-head">
+            <div>
+              <h2>Polymarket 余额 <span class="tag-neutral">不计入总资产 / 负债</span></h2>
+              <p v-if="pmMainBalance" class="panel-sub">
+                {{ show(pmMainBalance.exchange) }} · {{ show(pmMainBalance.account) }} ·
+                {{ show(pmMainBalance.instrumentType) }}
+              </p>
+            </div>
+          </header>
+          <template v-if="!pmMainBalance">
+            <p class="empty-cell">暂无 pm_main 数据</p>
+          </template>
+          <template v-else>
+            <dl class="meta-grid compact">
+              <div class="meta-item">
+                <dt>exchange</dt>
+                <dd>{{ show(pmMainBalance.exchange) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>account</dt>
+                <dd>{{ show(pmMainBalance.account) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>ok</dt>
+                <dd>{{ pmMainBalance.ok === null ? '—' : String(pmMainBalance.ok) }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>collected_at</dt>
+                <dd>{{ show(pmMainBalance.collectedAt) }}</dd>
+              </div>
+            </dl>
+            <div v-if="pmMainBalance.ok === false" class="alert-danger" role="status">
+              <strong>余额读取降级：</strong>{{ show(pmMainBalance.message) }}
+              <span v-if="pmMainBalance.reason" class="degrade-detail">（{{ show(pmMainBalance.reason) }}）</span>
+              <span v-else-if="pmMainBalance.errorKind || pmMainBalance.httpStatus" class="degrade-detail">
+                （{{ show(pmMainBalance.errorKind || pmMainBalance.httpStatus) }}）
+              </span>
+            </div>
+            <div v-else-if="pmMainBalance.ok === null" class="alert-warn" role="status">
+              余额状态未知：{{ show(pmMainBalance.message) }}
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact-table">
+                <thead>
+                  <tr>
+                    <th scope="col">币种</th>
+                    <th scope="col" class="num">equity</th>
+                    <th scope="col" class="num">available</th>
+                    <th scope="col" class="num">margin_used</th>
+                    <th scope="col" class="num">unrealized_pnl</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="pmMainBalance.balances.length === 0">
+                    <td colspan="5" class="empty-cell">暂无余额明细</td>
+                  </tr>
+                  <tr v-for="(row, index) in pmMainBalance.balances" :key="`${row.currency}-${index}`">
+                    <td>{{ show(row.currency) }}</td>
+                    <td class="num value-cell">{{ show(row.equity) }}</td>
+                    <td class="num">{{ show(row.available) }}</td>
+                    <td class="num">{{ show(row.marginUsed) }}</td>
+                    <td class="num">{{ show(row.unrealizedPnl) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </section>
+
         <details class="report-details">
           <summary>
             <span class="report-summary-title">报告信息与配置</span>
@@ -960,15 +1099,15 @@ onMounted(() => {
         class="token-modal token-detail-panel"
         role="dialog"
         aria-modal="true"
-        :aria-label="`${expandedTokenRow.token} 余额变化明细`"
+        :aria-label="`${tokenDisplayName(expandedTokenRow.token)} 余额变化明细`"
         tabindex="-1"
         @keydown.esc.prevent="closeTokenModal"
       >
         <header class="token-modal-head">
           <div class="token-modal-title">
-            <h2>{{ show(expandedTokenRow.token) }} 余额变化</h2>
+            <h2>{{ tokenDisplayName(expandedTokenRow.token) }} 余额变化</h2>
             <span class="token-detail-current">
-              当前数量 {{ show(expandedTokenRow.quantity) }} · 当前价值 {{ formatMoneyText(expandedTokenRow.valueU) }} U
+              当前数量 {{ formatDecimalText(expandedTokenRow.quantity) }} · 当前价值 {{ formatMoneyText(expandedTokenRow.valueU) }} U
             </span>
           </div>
           <button type="button" class="modal-close" aria-label="关闭余额变化明细" @click="closeTokenModal">
@@ -1048,7 +1187,7 @@ onMounted(() => {
               <ul class="token-account-list">
                 <li v-for="holding in tokenAccountDistribution.holdings" :key="holding.key">
                   <span class="token-account-name">{{ holding.label }}</span>
-                  <span class="token-account-qty">数量 {{ show(holding.quantity) }}</span>
+                  <span class="token-account-qty">数量 {{ formatDecimalText(holding.quantity) }}</span>
                   <span class="token-account-value">{{ formatMoneyText(holding.valueU) }} U</span>
                   <span class="token-account-share">{{ formatSharePercent(holding.share) }}</span>
                 </li>
@@ -1419,67 +1558,6 @@ onMounted(() => {
   }
 }
 
-.composition-total {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  padding: 13px 16px;
-  margin: 2px 0 14px;
-  border: 1px solid #dbe6f4;
-  border-left: 3px solid #257de0;
-  border-radius: 12px;
-  background: linear-gradient(90deg, #f7fbff, #fbfdff);
-}
-
-.composition-total-main {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 12px;
-  min-width: 0;
-
-  strong {
-    color: #0f172a;
-    font-size: 24px;
-    font-weight: 750;
-    letter-spacing: -0.4px;
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-  }
-}
-
-.composition-total-label {
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.composition-total-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.composition-total-share {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #eaf3ff;
-  color: #1d4ed8;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.composition-total-note {
-  color: #64748b;
-  font-size: 12px;
-}
-
 .token-table {
   min-width: 560px;
 }
@@ -1488,6 +1566,35 @@ onMounted(() => {
   margin: 10px 2px 0;
   color: #94a3b8;
   font-size: 12px;
+}
+
+.details-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 2px 0;
+}
+
+.details-collapse-btn {
+  padding: 5px 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #2563eb;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+
+  &:hover {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
 }
 
 .token-row {
@@ -1511,19 +1618,77 @@ onMounted(() => {
   }
 }
 
-.token-row .token-cell::before {
-  content: '›';
-  display: inline-block;
-  margin-right: 6px;
-  color: #94a3b8;
-  font-size: 13px;
-  line-height: 1;
-  transition: transform 0.15s ease;
+.token-row .token-cell {
+  font-weight: 600;
+  color: #0f172a;
 }
 
-.token-row.is-expanded .token-cell::before {
+.action-col {
+  width: 84px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.action-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-detail-hint {
   color: #2563eb;
-  transform: rotate(90deg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 0.12s ease;
+}
+
+.token-row:hover .row-detail-hint,
+.token-row:focus-visible .row-detail-hint,
+.token-row.is-expanded .row-detail-hint {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.share-cell {
+  white-space: nowrap;
+}
+
+.share-bar {
+  display: inline-block;
+  width: 46px;
+  height: 5px;
+  margin-right: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.share-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #257de0;
+}
+
+.change-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.change-num {
+  &.positive {
+    color: #dc2626;
+    font-weight: 600;
+  }
+
+  &.negative {
+    color: #059669;
+    font-weight: 600;
+  }
+
+  &.neutral {
+    color: #64748b;
+  }
 }
 
 .token-modal-backdrop {
@@ -2135,6 +2300,10 @@ onMounted(() => {
   }
 }
 
+.pm-main-panel {
+  margin-top: 18px;
+}
+
 .unpriced-list {
   list-style: none;
   margin: 0;
@@ -2372,14 +2541,6 @@ onMounted(() => {
 
   .liability-total strong {
     font-size: 26px;
-  }
-
-  .composition-total {
-    padding: 12px 13px;
-  }
-
-  .composition-total-main strong {
-    font-size: 21px;
   }
 
   .token-change-grid {

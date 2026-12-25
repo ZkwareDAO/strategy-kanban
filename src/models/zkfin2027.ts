@@ -92,6 +92,7 @@ export interface Zkfin2027Report {
   totals: Zkfin2027Totals
   liabilities: Zkfin2027Liabilities
   selfServiceBalance: Zkfin2027SelfServiceBalance | null
+  pmMainBalance: Zkfin2027SelfServiceBalance | null
   accounts: Zkfin2027Account[]
 }
 

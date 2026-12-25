@@ -87,6 +87,19 @@ export function shortTokenName(token: string): string {
   return `${token.slice(0, 6)}…${token.slice(-4)}`
 }
 
+/** 展示用代币名：短符号统一大写（btc → BTC）；超长名称保持原文，避免改动地址类名称的大小写。 */
+export function tokenDisplayName(token: string | null | undefined): string {
+  const text = token ?? ''
+  if (!text) return '—'
+  return text.length <= 12 ? text.toUpperCase() : text
+}
+
+/** 环形图图例名：短符号大写，超长名称截断显示。 */
+export function tokenChartLabel(token: string): string {
+  if (!token) return '—'
+  return token.length <= 12 ? tokenDisplayName(token) : shortTokenName(token)
+}
+
 /**
  * 分代币价值与占比。占比统一以总资产为分母（合计行占比 100%）；
  * 总资产缺失时回退代币价值合计，避免编造。
@@ -131,8 +144,8 @@ export function buildTokenChartSlices(
   const rest = positive.slice(limit)
   const slices: TokenChartSlice[] = top.map((row, index) => ({
     key: `top-${index}-${row.token}`,
-    name: shortTokenName(row.token || '—'),
-    fullName: row.token || '—',
+    name: tokenChartLabel(row.token || '—'),
+    fullName: tokenDisplayName(row.token || '—'),
     value: row.value as number,
     share: (row.value as number) / denominator,
     color: TOKEN_CHART_COLORS[index],
@@ -346,8 +359,8 @@ export function buildAccountTokenChart(
   const rest = positive.filter((row) => !topSet.has(row))
   const slices: TokenChartSlice[] = top.map((row, index) => ({
     key: `acct-token-${index}-${row.token}`,
-    name: shortTokenName(row.token || '—'),
-    fullName: row.token || '—',
+    name: tokenChartLabel(row.token || '—'),
+    fullName: tokenDisplayName(row.token || '—'),
     value: row.value as number,
     share: (row.value as number) / denominator,
     color: TOKEN_CHART_COLORS[index],
@@ -502,7 +515,40 @@ export function computeQuantityChange(
   return { current, previous, delta, pct }
 }
 
+export interface TokenYesterdayChange {
+  delta: number | null
+  pct: number | null
+}
+
+/**
+ * 分代币昨日余额变化：用昨日持仓数量与当前数量对比。
+ * 无昨日报告时不产生条目；昨日报告缺少该代币时不算变动，保持占位。
+ */
+export function buildTokenYesterdayChanges(
+  rows: TokenShareRow[],
+  previousTokens: Zkfin2027Token[] | null,
+): Map<string, TokenYesterdayChange> {
+  const changes = new Map<string, TokenYesterdayChange>()
+  if (!previousTokens) return changes
+  const previousQuantity = new Map(previousTokens.map((item) => [item.token, item.quantity]))
+  for (const row of rows) {
+    if (!previousQuantity.has(row.token)) continue
+    const change = computeQuantityChange(row.quantity, previousQuantity.get(row.token) ?? null)
+    changes.set(row.token, { delta: change.delta, pct: change.pct })
+  }
+  return changes
+}
+
 const quantityFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 })
+
+/** 数量/价格等原始十进制文本展示：千分位 + 最多 8 位小数；极小值取整为 0 时回退原文避免丢失精度。 */
+export function formatDecimalText(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  const value = parseNumericText(raw)
+  if (value === null) return raw
+  const formatted = quantityFormatter.format(value)
+  return formatted === '0' && value !== 0 ? raw : formatted
+}
 
 export function formatQuantityValue(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—'

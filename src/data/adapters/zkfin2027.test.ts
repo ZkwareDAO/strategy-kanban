@@ -65,6 +65,31 @@ describe('parseZkfin2027Report', () => {
           },
         ],
       },
+      pm_main_balance: {
+        exchange: 'polymarket',
+        account: 'pm_main',
+        instrument_type: 'spot',
+        source: 'trading-service/balance',
+        endpoint: '/api/v1/exchange/balance',
+        collected_at: '2026-12-25T16:54:30+08:00',
+        ok: true,
+        http_status: 200,
+        code: 0,
+        message: 'success',
+        reason: null,
+        error_kind: null,
+        server_time_ms: 1798188871623,
+        balances: [
+          {
+            currency: 'USDC',
+            equity: '0',
+            available: '0',
+            margin_used: null,
+            unrealized_pnl: null,
+            update_ms: null,
+          },
+        ],
+      },
     })
 
     expect(report.header.date).toBe('2026-12-25')
@@ -89,6 +114,20 @@ describe('parseZkfin2027Report', () => {
     expect(report.selfServiceBalance?.ok).toBe(true)
     expect(report.selfServiceBalance?.httpStatus).toBe('200')
     expect(report.selfServiceBalance?.balances[0].equity).toBe('71505.345')
+    expect(report.pmMainBalance?.exchange).toBe('polymarket')
+    expect(report.pmMainBalance?.account).toBe('pm_main')
+    expect(report.pmMainBalance?.instrumentType).toBe('spot')
+    expect(report.pmMainBalance?.collectedAt).toBe('2026-12-25T16:54:30+08:00')
+    expect(report.pmMainBalance?.balances).toEqual([
+      {
+        currency: 'USDC',
+        equity: '0',
+        available: '0',
+        marginUsed: null,
+        unrealizedPnl: null,
+        updateMs: null,
+      },
+    ])
   })
 
   it('字段缺失或类型异常时不崩溃，缺失值归一为 null/空数组', () => {
@@ -97,6 +136,7 @@ describe('parseZkfin2027Report', () => {
       totals: { tokens: [null, 'bad', { token: 123, value_u: '0.00' }], unpriced: 'bad' },
       liabilities: { items: [{}, null], pending: 'yes' },
       self_service_balance: { ok: 'yes', balances: [null, { currency: 'CNY' }] },
+      pm_main_balance: { ok: false, message: 'pm timeout', reason: 'upstream_timeout', balances: 'bad' },
     })
     expect(report.header.date).toBeNull()
     expect(report.header.configEffectiveDates).toEqual({})
@@ -117,6 +157,15 @@ describe('parseZkfin2027Report', () => {
         updateMs: null,
       },
     ])
+    expect(report.pmMainBalance?.ok).toBe(false)
+    expect(report.pmMainBalance?.message).toBe('pm timeout')
+    expect(report.pmMainBalance?.reason).toBe('upstream_timeout')
+    expect(report.pmMainBalance?.balances).toEqual([])
+  })
+
+  it('旧报告缺少 pm_main_balance 时为 null', () => {
+    const report = parseZkfin2027Report({ header: { date: '2026-12-25' } })
+    expect(report.pmMainBalance).toBeNull()
   })
 
   it('非对象输入返回空报告', () => {
@@ -124,6 +173,7 @@ describe('parseZkfin2027Report', () => {
     expect(report.header.date).toBeNull()
     expect(report.totals.tokens).toEqual([])
     expect(report.selfServiceBalance).toBeNull()
+    expect(report.pmMainBalance).toBeNull()
     expect(report.accounts).toEqual([])
   })
 
