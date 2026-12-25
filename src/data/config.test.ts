@@ -79,6 +79,14 @@ describe('data/config', () => {
       .toBe('normalized')
   })
 
+  it('zkfin2027 数据前缀默认 /zkfin2027-data，配置与 env 可覆盖', () => {
+    expect(normalizeConfig({}).data.zkfin2027BaseUrl).toBe('/zkfin2027-data')
+    expect(normalizeConfig({ data: { zkfin2027BaseUrl: '/custom-2027' } }).data.zkfin2027BaseUrl)
+      .toBe('/custom-2027')
+    expect(normalizeConfig({}, { zkfin2027BaseUrl: '/env-2027' }).data.zkfin2027BaseUrl)
+      .toBe('/env-2027')
+  })
+
   it('刷新默认 30 秒且可关闭，zkfin 默认启用', () => {
     const config = normalizeConfig({ refresh: { intervalMs: 0 } })
     expect(config.refresh.intervalMs).toBe(0)

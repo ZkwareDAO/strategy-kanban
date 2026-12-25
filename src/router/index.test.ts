@@ -10,11 +10,12 @@ async function makeRouter() {
 }
 
 describe('W10 路由兼容', () => {
-  it('注册首页、策略看板和 zkfin', async () => {
+  it('注册首页、策略看板、zkfin 与 zkfin2027', async () => {
     const router = await makeRouter()
     expect(router.resolve('/').name).toBe('Home')
     expect(router.resolve('/strategy').name).toBe('Strategy')
     expect(router.resolve('/zkfin').name).toBe('Zkfin')
+    expect(router.resolve('/zkfin2027').name).toBe('Zkfin2027')
   }, 20000)
 
   it.each([

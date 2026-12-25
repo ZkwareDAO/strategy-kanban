@@ -14,9 +14,12 @@ const navItems = [
   ...(datasourceConfig.features.zkfin
     ? [{ label: 'zkfin', to: '/zkfin', key: 'zkfin' }]
     : []),
+  { label: 'zkfin2027', to: '/zkfin2027', key: 'zkfin2027' },
 ]
 
 const currentDate = computed(() => {
+  // 新版页面自带日期下拉，不显示全局日期，避免与新页所选日期混淆
+  if (route.name === 'Zkfin2027') return ''
   const queryDate = route.query.date
   const compact = typeof queryDate === 'string' && /^\d{8}$/.test(queryDate)
     ? queryDate
@@ -59,7 +62,8 @@ function isActive(key: string): boolean {
     return route.path.startsWith('/strategy') ||
       ['TokenDetail', 'TokenDetailV2', 'BacktestDetail', 'PerformanceDetail', 'BacktestTokenList', 'ReplayTokenList'].includes(String(route.name))
   }
-  return route.path.startsWith('/zkfin')
+  if (key === 'zkfin') return route.name === 'Zkfin'
+  return route.name === 'Zkfin2027'
 }
 </script>
 

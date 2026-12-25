@@ -35,6 +35,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { nav: 'zkfin' },
   },
   {
+    path: '/zkfin2027',
+    name: 'Zkfin2027',
+    component: () => import('@/views/Zkfin2027.vue'),
+    meta: { nav: 'zkfin2027' },
+  },
+  {
     path: '/detail/:strategy/:symbol',
     name: 'TokenDetail',
     component: () => import('@/views/TokenDetail.vue'),

@@ -3,6 +3,7 @@
     "frontendBaseUrl": "/frontend-data",
     "klineBaseUrl": "/kline-data",
     "zkfinBaseUrl": "/zkfin-data",
+    "zkfin2027BaseUrl": "/zkfin2027-data",
     "zkfinSource": "legacy-markdown"
   },
   "kline": {

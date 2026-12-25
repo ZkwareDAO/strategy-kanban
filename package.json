@@ -10,6 +10,7 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "sample-data": "node scripts/sample-data/index.mjs",
+    "zkfin2027-data": "node scripts/zkfin2027-data.mjs",
     "test": "vitest",
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage",
