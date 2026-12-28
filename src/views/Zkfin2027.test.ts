@@ -848,7 +848,10 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(details.find('summary').text()).toContain('负债明细（23 项）')
     expect(details.find('.summary-hint').text()).toBe('点击展开 / 收起负债明细')
     expect(details.findAll('.liabilities-table tbody tr')).toHaveLength(23)
-    expect(details.findAll('.liabilities-table tbody tr').filter((row) => row.text().includes('负余额'))).toHaveLength(3)
+    // W60 后负债明细不再展示类型/备注列，类型区分仍由上方构成区承担
+    expect(details.find('.liabilities-table thead').text()).not.toContain('类型')
+    expect(details.find('.liabilities-table thead').text()).not.toContain('备注')
+    expect(details.findAll('.liabilities-table thead th')).toHaveLength(5)
     expect(details.find('.liabilities-table').text()).toContain('CJH')
     expect(details.find('.liabilities-table thead').text()).toContain('数量')
     expect(details.find('[data-metric="liabilities-table-total"]').text()).toBe('352,731.82')
