@@ -3,20 +3,23 @@ import type { HttpClient } from '@/data/http'
 import { Zkfin2027Repository } from './zkfin2027Repository'
 
 function fakeClient(value: unknown, status: 'ok' | 'missing' | 'error' = 'ok') {
-  const fetchJsonWithStatus = vi.fn(async () => ({ value, status }))
+  const text = typeof value === 'string' ? value : JSON.stringify(value ?? null)
+  const fetchTextWithStatus = vi.fn(async () =>
+    status === 'ok' ? { text, status: 'ok' as const } : { text: null, status },
+  )
   const clearCache = vi.fn()
-  const client = { fetchJsonWithStatus, clearCache } as unknown as HttpClient
-  return { client, fetchJsonWithStatus, clearCache }
+  const client = { fetchTextWithStatus, clearCache } as unknown as HttpClient
+  return { client, fetchTextWithStatus, clearCache }
 }
 
 describe('Zkfin2027Repository', () => {
   it('按 base 拼接 <date>/report.json，且不请求 index.json', async () => {
-    const { client, fetchJsonWithStatus } = fakeClient({})
+    const { client, fetchTextWithStatus } = fakeClient({})
     const repository = new Zkfin2027Repository('/zkfin2027-data/', client)
 
     await repository.getReport('2026-12-25')
-    expect(fetchJsonWithStatus).toHaveBeenCalledWith('/zkfin2027-data/2026-12-25/report.json')
-    const urls = fetchJsonWithStatus.mock.calls.map((call) => String(call[0]))
+    expect(fetchTextWithStatus).toHaveBeenCalledWith('/zkfin2027-data/2026-12-25/report.json')
+    const urls = fetchTextWithStatus.mock.calls.map((call) => String(call[0]))
     expect(urls.some((url) => url.includes('index.json'))).toBe(false)
   })
 
@@ -41,11 +44,17 @@ describe('Zkfin2027Repository', () => {
     expect(await failedRepository.getReport('2026-12-25')).toEqual({ value: null, status: 'error' })
   })
 
+  it('nginx SPA 兜底 HTML 按 missing 处理，不显示读取失败', async () => {
+    const html = fakeClient('<!doctype html>\n<html><head></head><body></body></html>')
+    const repository = new Zkfin2027Repository('/zkfin2027-data', html.client)
+    expect(await repository.getReport('2026-12-26')).toEqual({ value: null, status: 'missing' })
+  })
+
   it('非法日期不发起请求，直接按缺失处理', async () => {
-    const { client, fetchJsonWithStatus } = fakeClient({})
+    const { client, fetchTextWithStatus } = fakeClient({})
     const repository = new Zkfin2027Repository('/zkfin2027-data', client)
     expect(await repository.getReport('../../etc/passwd')).toEqual({ value: null, status: 'missing' })
-    expect(fetchJsonWithStatus).not.toHaveBeenCalled()
+    expect(fetchTextWithStatus).not.toHaveBeenCalled()
   })
 
   it('clearCache 清空底层 HTTP 缓存', () => {

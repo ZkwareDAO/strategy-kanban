@@ -36,9 +36,19 @@ export class Zkfin2027Repository {
   async getReport(date: string): Promise<JsonFetchResult<Zkfin2027Report>> {
     if (!DATE_RE.test(date)) return { value: null, status: 'missing' }
     const relativePath = buildPath('{date}/report.json', { date })
-    const result = await this.client.fetchJsonWithStatus<unknown>(this.url(relativePath))
+    const result = await this.client.fetchTextWithStatus(this.url(relativePath))
     if (result.status !== 'ok') return { value: null, status: result.status }
-    return { value: parseZkfin2027Report(result.value), status: 'ok' }
+    const text = result.text?.trim() ?? ''
+    // 现网 nginx 把缺失路径兜底成 SPA index.html（200 text/html）；
+    // 对读页而言等同文件不存在，按 missing 走无数据页而非读取失败。
+    if (text === '' || text.startsWith('<!doctype') || text.startsWith('<html')) {
+      return { value: null, status: 'missing' }
+    }
+    try {
+      return { value: parseZkfin2027Report(JSON.parse(text)), status: 'ok' }
+    } catch {
+      return { value: null, status: 'error' }
+    }
   }
 }
 
