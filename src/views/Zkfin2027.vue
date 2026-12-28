@@ -39,7 +39,13 @@ type SortDirection = 'desc' | 'asc'
 const route = useRoute()
 const router = useRouter()
 
+/** W65：可用日期探测窗口——北京时间今天往前 31 个日历日（与 v2 legacy 有界探测同量级） */
+const DATE_PROBE_DAYS = 31
+
 const selectedDate = ref('')
+const availableDates = ref<string[]>([])
+// 用户显式意图（手选日期/带 ?date= 进入）为 true：刷新时不自动改选，保留「该日暂无数据」空态
+const userPickedDate = ref(false)
 
 const reportStatus = ref<LoadStatus>('idle')
 const reportError = ref('')
@@ -341,6 +347,18 @@ onBeforeUnmount(() => {
 
 /** DateStepper 内部用 YYYYMMDD，与页面 ISO 日期在边界互转 */
 const stepperDate = computed(() => (selectedDate.value ? selectedDate.value.replace(/-/g, '') : ''))
+const stepperEnabledDates = computed(() => availableDates.value.map((date) => date.replace(/-/g, '')))
+
+/**
+ * W65 文件夹驱动日期感应：批量探测服务端 `<date>/report.json`，
+ * 成功者即日期控件可选项；候选由北京时间今天往前有界生成，天然滤除未来日。
+ */
+async function refreshAvailableDates(): Promise<string[]> {
+  const candidates = recentIsoDates(todayBeijingIso(), DATE_PROBE_DAYS)
+  const dates = await zkfin2027Repository.probeAvailableDates(candidates)
+  availableDates.value = dates
+  return dates
+}
 
 function syncUrl(date: string) {
   if (date && route.query.date !== date) {
@@ -351,6 +369,7 @@ function syncUrl(date: string) {
 function onStepperChange(compact: string) {
   const date = parseZkfinDateParam(compact)
   if (!date || date === selectedDate.value) return
+  userPickedDate.value = true
   void loadReport(date)
 }
 
@@ -393,7 +412,11 @@ async function loadReport(date: string) {
 
 watch(() => route.query.date, (value) => {
   const date = parseZkfinDateParam(value)
-  if (date && date !== selectedDate.value) void loadReport(date)
+  if (date && date !== selectedDate.value) {
+    // URL 日期来自前进/后退或外部跳转，视同用户选择，刷新时不被自动改选
+    userPickedDate.value = true
+    void loadReport(date)
+  }
 })
 
 function retryReport() {
@@ -408,8 +431,15 @@ async function refreshData(manual = false) {
   try {
     zkfin2027Repository.clearCache()
     const date = selectedDate.value
+    // 先重探测：目录新增即出现在可选日期，目录删除触发回落
+    const available = await refreshAvailableDates().catch(() => availableDates.value)
     const reportResult = await zkfin2027Repository.getReport(date).catch(() => null)
     if (!reportResult || reportResult.status !== 'ok' || !reportResult.value) {
+      if (!userPickedDate.value) {
+        // 默认跟随模式下当前日目录被删：自动回落最新有数据日
+        await loadReport(available.at(-1) || date)
+        return
+      }
       if (manual) await loadReport(date)
       return
     }
@@ -440,9 +470,13 @@ function toggleValueSort() {
   sortDirection.value = sortDirection.value === 'desc' ? 'asc' : 'desc'
 }
 
-onMounted(() => {
-  // URL ?date= 支持 YYYY-MM-DD 与 YYYYMMDD；缺省或非法回落北京时间今天
-  void loadReport(parseZkfinDateParam(route.query.date) || todayBeijingIso())
+onMounted(async () => {
+  // URL ?date= 支持 YYYY-MM-DD 与 YYYYMMDD，视同用户选择；
+  // 缺省时先探测服务端目录，默认最新有数据日，全无数据才回落北京时间今天
+  const queryDate = parseZkfinDateParam(route.query.date)
+  if (queryDate) userPickedDate.value = true
+  const available = await refreshAvailableDates().catch(() => availableDates.value)
+  void loadReport(queryDate || available.at(-1) || todayBeijingIso())
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange)
   }
@@ -469,7 +503,11 @@ onMounted(() => {
         </div>
         <div class="date-tools">
           <span class="date-label">日期</span>
-          <DateStepper :model-value="stepperDate" @update:model-value="onStepperChange" />
+          <DateStepper
+            :model-value="stepperDate"
+            :enabled-dates="stepperEnabledDates"
+            @update:model-value="onStepperChange"
+          />
           <span v-if="reportStatus === 'loading'" class="loading-hint">读取中…</span>
           <button
             type="button"
@@ -495,7 +533,7 @@ onMounted(() => {
       <section v-else-if="reportStatus === 'missing'" class="state-card">
         <h2>该日暂无 zkfin2027 数据</h2>
         <p>
-          未找到 {{ selectedDate }}/report.json；可用日期选择或步进切换日期（真实源不做最新日索引）。
+          未找到 {{ selectedDate }}/report.json；日期选择器仅列探测到有数据的日期，可换日查看。
         </p>
       </section>
 

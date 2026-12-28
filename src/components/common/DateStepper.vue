@@ -8,7 +8,7 @@
       format="YYYY-MM-DD"
       value-format="YYYYMMDD"
       :clearable="false"
-      :disabled-date="isFutureDate"
+      :disabled-date="isDisabledDate"
       @update:model-value="onPick"
     />
     <button
@@ -27,6 +27,11 @@ import { shiftCompactDate, isAfterToday } from '@/utils/compactDate'
 const props = defineProps<{
   /** 紧凑日期 YYYYMMDD */
   modelValue: string
+  /**
+   * 可用日期白名单（紧凑日期，W65 服务端探测结果）。
+   * 缺省不限制，保持 v2 等既有页面「只拦未来日」的行为。
+   */
+  enabledDates?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -37,11 +42,14 @@ const emit = defineEmits<{
 const isNextDisabled = computed(() => isAfterToday(shiftCompactDate(props.modelValue, 1)))
 
 // 日历按月/日展示本地日期，转成紧凑日期后沿用 UTC 今天口径判定未来。
-function isFutureDate(date: Date): boolean {
+// 传入 enabledDates（服务端探测的可用日）时，列表外的历史日期一并禁用；未传不限制。
+function isDisabledDate(date: Date): boolean {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
-  return isAfterToday(`${year}${month}${day}`)
+  const compact = `${year}${month}${day}`
+  if (isAfterToday(compact)) return true
+  return props.enabledDates ? !props.enabledDates.includes(compact) : false
 }
 
 function step(delta: number): void {

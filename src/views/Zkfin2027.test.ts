@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Zkfin2027 from './Zkfin2027.vue'
@@ -7,6 +7,7 @@ import { parseZkfin2027Report } from '@/data/adapters/zkfin2027'
 const repository = vi.hoisted(() => ({
   getReport: vi.fn(),
   clearCache: vi.fn(),
+  probeAvailableDates: vi.fn(),
 }))
 
 vi.mock('@/data/repository/zkfin2027Repository', () => ({
@@ -27,7 +28,7 @@ const EChartStub = {
 
 const DateStepperStub = {
   name: 'DateStepper',
-  props: ['modelValue'],
+  props: ['modelValue', 'enabledDates'],
   emits: ['update:modelValue'],
   template: '<div class="date-stepper-stub">{{ modelValue }}</div>',
 }
@@ -217,6 +218,11 @@ function mockReports(reports: Record<string, ReturnType<typeof makeReport>>) {
       : { value: null, status: 'missing' as const }
   ))
 }
+
+beforeEach(() => {
+  // W65：默认探测结果为空（无可用日），需要特定可用日的用例自行覆盖
+  repository.probeAvailableDates.mockImplementation(async () => [] as string[])
+})
 
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
@@ -989,6 +995,53 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(repository.getReport).toHaveBeenCalledWith('2026-12-25')
     expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-25')
     expect(wrapper.find('.date-stepper-stub').text()).toBe('20261225')
+  })
+
+  it('W65：无 URL 日期默认取探测到的最新有数据日，可用日白名单传给日期控件', async () => {
+    repository.probeAvailableDates.mockResolvedValue(['2026-12-22', '2026-12-23'])
+    mockReady()
+    const wrapper = await mountPage('/zkfin2027')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-23')
+    expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-23')
+    expect(wrapper.findComponent({ name: 'DateStepper' }).props('enabledDates'))
+      .toEqual(['20261222', '20261223'])
+  })
+
+  it('W65：当前日目录被删后自动刷新回落最新可用日，用户手选日保持空态', async () => {
+    repository.probeAvailableDates.mockResolvedValue(['2026-12-25'])
+    mockReady()
+    const wrapper = await mountPage('/zkfin2027')
+    expect(wrapper.find('.date-stepper-stub').text()).toBe('20261225')
+
+    // 模拟删除 2026-12-25 目录：探测与读取都只剩 24 日
+    repository.probeAvailableDates.mockResolvedValue(['2026-12-24'])
+    mockReports({ '2026-12-24': makeReport((raw) => { raw.header.date = '2026-12-24' }) })
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      await flushPromises()
+    } finally {
+      visibilitySpy.mockRestore()
+    }
+    expect(wrapper.find('.date-stepper-stub').text()).toBe('20261224')
+    expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-24')
+    expect(wrapper.find('[data-metric="total-assets"]').exists()).toBe(true)
+
+    // 手选一个探测外的日期：保持「该日暂无数据」，不被自动回落改写
+    emitDate('20261220')
+    await flushPromises()
+    expect(wrapper.text()).toContain('该日暂无 zkfin2027 数据')
+    const visibilitySpy2 = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      await flushPromises()
+    } finally {
+      visibilitySpy2.mockRestore()
+    }
+    expect(wrapper.find('.date-stepper-stub').text()).toBe('20261220')
+    expect(wrapper.text()).toContain('该日暂无 zkfin2027 数据')
   })
 
   it('所选日期 404：显示无数据页，不回退旧日期且页头保留当前日期', async () => {

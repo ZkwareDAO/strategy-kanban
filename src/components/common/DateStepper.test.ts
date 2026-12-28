@@ -24,6 +24,21 @@ describe('DateStepper 日期选择', () => {
     expect(disabledDate(new Date(2026, 11, 22))).toBe(true)
   })
 
+  it('传入 enabledDates 白名单时仅放开列表内历史日，未传保持只拦未来日', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))
+    const wrapper = mount(DateStepper, {
+      props: { modelValue: '20261221', enabledDates: ['20261221', '20261219'] },
+    })
+    const picker = wrapper.findComponent(ElDatePicker)
+    const disabledDate = picker.props('disabledDate') as (date: Date) => boolean
+    expect(disabledDate(new Date(2026, 11, 21))).toBe(false)
+    expect(disabledDate(new Date(2026, 11, 19))).toBe(false)
+    // 列表外的过去日与未来日都禁用：20 无数据、22 未过探测窗口上限
+    expect(disabledDate(new Date(2026, 11, 20))).toBe(true)
+    expect(disabledDate(new Date(2026, 11, 22))).toBe(true)
+  })
+
   it('后一日按钮在今天是上限时禁用，前一日正常回退', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))

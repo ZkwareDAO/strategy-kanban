@@ -63,4 +63,30 @@ describe('Zkfin2027Repository', () => {
     repository.clearCache()
     expect(clearCache).toHaveBeenCalledTimes(1)
   })
+
+  it('probeAvailableDates 批量探测只保留可读有数据日并升序返回', async () => {
+    const reportText = JSON.stringify({
+      totals: { total_assets_u: '1000.00', tokens: [{ token: 'ada', value_u: '0.00' }] },
+    })
+    const fetchTextWithStatus = vi.fn(async (url: string) => {
+      if (url === '/zkfin2027-data/2026-12-26/report.json' || url === '/zkfin2027-data/2026-12-24/report.json') {
+        return { text: reportText, status: 'ok' as const }
+      }
+      if (url === '/zkfin2027-data/2026-12-25/report.json') {
+        return { text: null, status: 'error' as const }
+      }
+      return { text: null, status: 'missing' as const }
+    })
+    const client = { fetchTextWithStatus, clearCache: vi.fn() } as unknown as HttpClient
+    const repository = new Zkfin2027Repository('/zkfin2027-data', client)
+
+    const available = await repository.probeAvailableDates([
+      '2026-12-26', '2026-12-24', '2026-12-25', '../../etc/passwd',
+    ])
+    // 缺失/错误/非法候选都剔除，结果升序；不请求非法日期
+    expect(available).toEqual(['2026-12-24', '2026-12-26'])
+    const urls = fetchTextWithStatus.mock.calls.map((call) => String(call[0]))
+    expect(urls.some((url) => url.includes('passwd'))).toBe(false)
+    expect(urls.some((url) => url.includes('index.json'))).toBe(false)
+  })
 })

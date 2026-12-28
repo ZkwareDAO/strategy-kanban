@@ -50,6 +50,24 @@ export class Zkfin2027Repository {
       return { value: null, status: 'error' }
     }
   }
+
+  /**
+   * 批量探测候选日中哪些有可读的 report.json（W65：日期感应纯文件夹驱动）。
+   *
+   * 复刻 v2 DailyDashboard 的 Promise.allSettled 批量探测模式：
+   * 成功者即有数据日期；缺失/网络/解析失败一律剔除，不抛出。
+   * 返回值升序，调用方取末位即最新有数据日。
+   */
+  async probeAvailableDates(candidates: string[]): Promise<string[]> {
+    const dates = candidates.filter((date) => DATE_RE.test(date))
+    const results = await Promise.allSettled(dates.map((date) => this.getReport(date)))
+    return dates
+      .filter((_, index) => {
+        const result = results[index]
+        return result.status === 'fulfilled' && result.value.status === 'ok' && result.value.value !== null
+      })
+      .sort()
+  }
 }
 
 export const zkfin2027Repository = new Zkfin2027Repository()
