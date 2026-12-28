@@ -28,6 +28,7 @@ import {
   formatQuantityValue,
   formatSharePercent,
   HISTORY_WINDOW_DAYS,
+  liabilityKindLabel,
   parseNumericText,
   splitRowsByMinValue,
   tokenDisplayName,
@@ -765,30 +766,39 @@ onMounted(() => {
                 <thead>
                   <tr>
                     <th scope="col">名称</th>
+                    <th scope="col">类型</th>
                     <th scope="col">币种</th>
                     <th scope="col" class="num">数量</th>
                     <th scope="col" class="num">价格 (U)</th>
                     <th scope="col" class="num">价值 (U)</th>
+                    <th scope="col">备注</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="liabilities.items.length === 0">
-                    <td colspan="5" class="empty-cell">暂无负债明细</td>
+                    <td colspan="7" class="empty-cell">暂无负债明细</td>
                   </tr>
                   <tr v-for="(item, index) in liabilities.items" :key="`${item.name ?? 'item'}-${index}`">
                     <td>{{ show(item.name) }}</td>
+                    <td>
+                      <span :class="{ 'kind-negative': item.kind === 'negative_balance' }">
+                        {{ liabilityKindLabel(item.kind) }}
+                      </span>
+                    </td>
                     <td>{{ show(item.currency) }}</td>
                     <td class="num">{{ show(item.amount) }}</td>
                     <td class="num">{{ show(item.priceU) }}</td>
                     <td class="num value-cell">{{ formatMoneyText(item.valueU) }}</td>
+                    <td class="note-cell">{{ show(item.note) }}</td>
                   </tr>
                 </tbody>
                 <tfoot>
                   <tr class="total-row">
-                    <th colspan="4" scope="row" class="total-label">合计 (U)</th>
+                    <th colspan="5" scope="row" class="total-label">合计 (U)</th>
                     <td class="num value-cell" data-metric="liabilities-table-total">
                       {{ formatMoneyText(liabilityTotalRaw) }}
                     </td>
+                    <td></td>
                   </tr>
                 </tfoot>
               </table>
@@ -2173,6 +2183,26 @@ onMounted(() => {
 
 .liabilities-table {
   min-width: 860px;
+}
+
+.kind-negative {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.note-cell {
+  min-width: 220px;
+  max-width: 420px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .utility-grid {
