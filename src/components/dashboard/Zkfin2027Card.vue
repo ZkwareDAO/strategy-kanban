@@ -115,7 +115,7 @@ const updatedAt = computed(() => {
     </template>
     <div v-else class="empty-state">
       <p>暂无 zkfin2027 数据</p>
-      <p class="empty-sub">未找到 index.json 或所选日期的 report.json。</p>
+      <p class="empty-sub">未找到该日期的数据。</p>
     </div>
   </CardShell>
 </template>
