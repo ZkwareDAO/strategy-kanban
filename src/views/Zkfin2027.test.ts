@@ -262,7 +262,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
 
     const html = wrapper.html()
     expect(html.indexOf('分代币构成')).toBeLessThan(html.indexOf('报告信息与配置'))
-    expect(html.indexOf('报告信息与配置')).toBeGreaterThan(html.indexOf('自服务余额'))
+    expect(html.indexOf('报告信息与配置')).toBeGreaterThan(html.indexOf('其他余额'))
 
     await wrapper.find('.link-btn').trigger('click')
     expect(wrapper.find('.report-details').text()).toContain(
@@ -861,7 +861,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect((details.element as HTMLDetailsElement).open).toBe(false)
   })
 
-  it('未定价代币与自服务余额标注不计入总资产，自服务 ok=false 展示降级消息', async () => {
+  it('未定价代币与其他余额标注不计入总资产，自服务 ok=false 展示降级消息', async () => {
     mockReady(makeReport((raw) => {
       raw.self_service_balance.ok = false
       raw.self_service_balance.message = 'upstream timeout'
@@ -899,7 +899,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(wrapper.find('.hero').find('[data-metric="total-liabilities"]').text()).toBe('352,731.82')
     expect(wrapper.find('.hero').find('[data-metric="net-assets"]').text()).toBe('751,192.52')
     const html = wrapper.html()
-    expect(html.indexOf('自服务余额')).toBeLessThan(html.indexOf('Polymarket 余额'))
+    expect(html.indexOf('其他余额')).toBeLessThan(html.indexOf('Polymarket 余额'))
     expect(html.indexOf('Polymarket 余额')).toBeLessThan(html.indexOf('报告信息与配置'))
   })
 
@@ -1105,7 +1105,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(wrapper.find('.accounts-panel').text()).toContain('数据源未提供分账号数据')
     expect(wrapper.text()).toContain('暂无负债明细')
     expect(wrapper.find('.unpriced-panel').exists()).toBe(false)
-    expect(wrapper.text()).toContain('暂无自服务余额数据')
+    expect(wrapper.text()).toContain('暂无其他余额数据')
     expect(wrapper.find('.pm-main-panel').text()).toContain('暂无 pm_main 数据')
     expect(wrapper.find('.report-details').exists()).toBe(true)
   })

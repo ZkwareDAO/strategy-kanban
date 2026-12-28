@@ -821,10 +821,10 @@ onMounted(() => {
             </ul>
           </section>
 
-          <section class="panel self-service-panel" aria-label="自服务余额">
+          <section class="panel self-service-panel" aria-label="其他余额">
             <header class="panel-head">
               <div>
-                <h2>自服务余额 <span class="tag-neutral">不计入总资产</span></h2>
+                <h2>其他余额 <span class="tag-neutral">不计入总资产</span></h2>
                 <p v-if="selfService" class="panel-sub">
                   {{ show(selfService.exchange) }} · {{ show(selfService.account) }} ·
                   {{ show(selfService.instrumentType) }}
@@ -832,7 +832,7 @@ onMounted(() => {
               </div>
             </header>
             <template v-if="!selfService">
-              <p class="empty-cell">暂无自服务余额数据</p>
+              <p class="empty-cell">暂无其他余额数据</p>
             </template>
             <template v-else>
               <dl class="meta-grid compact">
