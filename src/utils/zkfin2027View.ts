@@ -36,6 +36,8 @@ export interface TokenChartSlice {
   name: string
   fullName: string
   value: number
+  // 合并切片（如「其他」）无单一数量，置 null 由图例省略
+  quantity: string | null
   share: number
   color: string
 }
@@ -101,6 +103,18 @@ export function tokenChartLabel(token: string): string {
 }
 
 /**
+ * 代币美元价值统一口径：value_u 优先（生成端已按 数量×价格 落值）；
+ * 缺 value_u 时按 数量×价格 换算；两者皆缺按缺失（null）处理，绝不用数量冒充 U。
+ */
+export function resolveTokenValueU(token: Zkfin2027Token): number | null {
+  const direct = parseNumericText(token.valueU)
+  if (direct !== null) return direct
+  const quantity = parseNumericText(token.quantity)
+  const price = parseNumericText(token.priceU)
+  return quantity !== null && price !== null ? quantity * price : null
+}
+
+/**
  * 分代币价值与占比。占比统一以总资产为分母（合计行占比 100%）；
  * 总资产缺失时回退代币价值合计，避免编造。
  */
@@ -108,13 +122,13 @@ export function buildTokenShareRows(
   tokens: Zkfin2027Token[],
   totalAssetsRaw: string | null,
 ): { rows: TokenShareRow[]; total: number | null } {
-  const tokenSum = tokens.reduce((sum, token) => sum + (parseNumericText(token.valueU) ?? 0), 0)
+  const tokenSum = tokens.reduce((sum, token) => sum + (resolveTokenValueU(token) ?? 0), 0)
   const total = parseNumericText(totalAssetsRaw) ?? (tokens.length > 0 ? tokenSum : null)
   const denominator = total !== null && total > 0 ? total : null
   return {
     total,
     rows: tokens.map((token) => {
-      const value = parseNumericText(token.valueU)
+      const value = resolveTokenValueU(token)
       return {
         token: token.token,
         quantity: token.quantity,
@@ -147,6 +161,7 @@ export function buildTokenChartSlices(
     name: tokenChartLabel(row.token || '—'),
     fullName: tokenDisplayName(row.token || '—'),
     value: row.value as number,
+    quantity: row.quantity,
     share: (row.value as number) / denominator,
     color: TOKEN_CHART_COLORS[index],
   }))
@@ -157,6 +172,7 @@ export function buildTokenChartSlices(
       name: '其他',
       fullName: `其他 ${rest.length} 个代币`,
       value: otherValue,
+      quantity: null,
       share: otherValue / denominator,
       color: OTHER_SLICE_COLOR,
     })
@@ -282,7 +298,7 @@ export function buildTokenAccountDistribution(
       address: account.address,
       quantity: found.quantity,
       valueU: found.valueU,
-      value: parseNumericText(found.valueU),
+      value: resolveTokenValueU(found),
     }]
   })
   const total = matched.reduce((sum, item) => sum + (item.value ?? 0), 0)
@@ -306,6 +322,7 @@ export function buildTokenAccountDistribution(
     name: item.label,
     fullName: item.label,
     value: item.value as number,
+    quantity: item.quantity,
     share: (item.value as number) / total,
     color: TOKEN_CHART_COLORS[index],
   }))
@@ -316,6 +333,7 @@ export function buildTokenAccountDistribution(
       name: '其他',
       fullName: `其他 ${rest.length} 个账号`,
       value: otherValue,
+      quantity: null,
       share: otherValue / total,
       color: OTHER_SLICE_COLOR,
     })
@@ -362,6 +380,7 @@ export function buildAccountTokenChart(
     name: tokenChartLabel(row.token || '—'),
     fullName: tokenDisplayName(row.token || '—'),
     value: row.value as number,
+    quantity: row.quantity,
     share: (row.value as number) / denominator,
     color: TOKEN_CHART_COLORS[index],
   }))
@@ -372,6 +391,7 @@ export function buildAccountTokenChart(
       name: '其他',
       fullName: `其他 ${rest.length} 个代币`,
       value: otherValue,
+      quantity: null,
       share: otherValue / denominator,
       color: OTHER_SLICE_COLOR,
     })
@@ -389,6 +409,8 @@ export interface AccountChartSlice {
   name: string
   fullName: string
   value: number
+  // 账号级聚合无单一代币数量，恒为 null（与 TokenChartSlice 结构对齐供同一图例组件复用）
+  quantity: string | null
   share: number
   color: string
 }
@@ -413,6 +435,7 @@ export function buildAccountChartSlices(
       name,
       fullName: name,
       value: view.total as number,
+      quantity: null,
       share: (view.total as number) / denominator,
       color: TOKEN_CHART_COLORS[index],
     }
@@ -424,6 +447,7 @@ export function buildAccountChartSlices(
       name: '其他',
       fullName: `其他 ${rest.length} 个账号`,
       value: otherValue,
+      quantity: null,
       share: otherValue / denominator,
       color: OTHER_SLICE_COLOR,
     })

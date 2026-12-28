@@ -18,6 +18,7 @@ import {
   formatQuantityValue,
   formatSharePercent,
   liabilityKindLabel,
+  resolveTokenValueU,
   shortTokenName,
   splitRowsByMinValue,
   tokenChartLabel,
@@ -127,6 +128,33 @@ describe('buildTokenShareRows / buildTokenChartSlices', () => {
 
     const zero = buildTokenShareRows([token('ada', '0.00')], '0.00')
     expect(buildTokenChartSlices(zero.rows, zero.total)).toEqual([])
+  })
+
+  it('切片携带代币数量，「其他」合并切片数量为空', () => {
+    const many = Array.from({ length: 10 }, (_, index) =>
+      token(`t${index + 1}`, String((10 - index) * 100), { quantity: String(index + 1) }))
+    const { rows, total } = buildTokenShareRows(many, String(10 * 11 / 2 * 100))
+    const slices = buildTokenChartSlices(rows, total)
+    expect(slices[0].name).toBe('T1')
+    expect(slices[0].quantity).toBe('1')
+    expect(slices[8]).toMatchObject({ name: '其他', quantity: null })
+  })
+})
+
+describe('resolveTokenValueU', () => {
+  it('value_u 存在时优先采用', () => {
+    expect(resolveTokenValueU(token('btc', '301830.16', { quantity: '6.25', priceU: '48286' })))
+      .toBe(301830.16)
+  })
+
+  it('缺 value_u 时按 数量×价格 换算，不得用数量充 U', () => {
+    expect(resolveTokenValueU({ token: 'fil', quantity: '423126', priceU: '0.4', valueU: null }))
+      .toBeCloseTo(169250.4, 1)
+  })
+
+  it('数量或价格缺失时按缺失处理', () => {
+    expect(resolveTokenValueU({ token: 'x', quantity: null, priceU: '1', valueU: null })).toBeNull()
+    expect(resolveTokenValueU({ token: 'x', quantity: '10', priceU: null, valueU: null })).toBeNull()
   })
 })
 
@@ -282,10 +310,12 @@ describe('r5 <10U 过滤与分账号视图', () => {
     expect(chart.slices.slice(0, 8).map((slice) => slice.name)).toEqual([
       'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8',
     ])
+    expect(chart.slices[0].quantity).toBe('1')
     expect(chart.slices[8]).toMatchObject({
       name: '其他',
       fullName: '其他 3 个代币',
       value: 65,
+      quantity: null,
       color: OTHER_SLICE_COLOR,
     })
     expect(chart.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
@@ -325,6 +355,7 @@ describe('buildTokenAccountDistribution', () => {
     expect(dist.holdings[1]).toMatchObject({ quantity: '0', valueU: '300.00', value: 300, share: 0.3 })
     expect(dist.holdings[2].share).toBeCloseTo(0.1, 8)
     expect(dist.slices).toHaveLength(3)
+    expect(dist.slices[0]).toMatchObject({ quantity: '2' })
     expect(dist.slices.reduce((sum, slice) => sum + slice.share, 0)).toBeCloseTo(1, 8)
   })
 

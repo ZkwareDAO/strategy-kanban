@@ -29,6 +29,7 @@ import {
   formatSharePercent,
   HISTORY_WINDOW_DAYS,
   parseNumericText,
+  resolveTokenValueU,
   splitRowsByMinValue,
   tokenDisplayName,
 } from '@/utils/zkfin2027View'
@@ -144,7 +145,7 @@ const tokenHistorySeries = computed(() => {
     return {
       date,
       quantity: parseNumericText(token?.quantity ?? null),
-      valueU: parseNumericText(token?.valueU ?? null),
+      valueU: token ? resolveTokenValueU(token) : null,
     }
   })
 })
@@ -629,7 +630,7 @@ onMounted(async () => {
                       </span>
                     </td>
                     <td class="num">{{ formatDecimalText(row.priceU) }}</td>
-                    <td class="num value-cell">{{ formatMoneyText(row.valueU) }}</td>
+                    <td class="num value-cell">{{ formatMoneyNumber(row.value) }}</td>
                     <td class="num share-cell">
                       <span class="share-bar" aria-hidden="true">
                         <span class="share-bar-fill" :style="{ width: barWidth(row.share) }"></span>
@@ -1077,7 +1078,7 @@ onMounted(async () => {
           <div class="token-modal-title">
             <h2>{{ tokenDisplayName(expandedTokenRow.token) }} 余额变化</h2>
             <span class="token-detail-current">
-              当前数量 {{ formatDecimalText(expandedTokenRow.quantity) }} · 当前价值 {{ formatMoneyText(expandedTokenRow.valueU) }} U
+              当前数量 {{ formatDecimalText(expandedTokenRow.quantity) }} · 当前价值 {{ formatMoneyNumber(expandedTokenRow.value) }} U
             </span>
           </div>
           <button type="button" class="modal-close" aria-label="关闭余额变化明细" @click="closeTokenModal">
@@ -1146,7 +1147,7 @@ onMounted(async () => {
               <DonutShareChart
                 :slices="tokenAccountDistribution.slices"
                 center-label="代币合计 (U)"
-                :center-value="formatMoneyText(expandedTokenRow.valueU)"
+                :center-value="formatMoneyNumber(expandedTokenRow.value)"
                 legend-title="账号占比"
                 legend-note="Top 7 与「其他」"
                 value-label="价值 U"
@@ -1158,7 +1159,7 @@ onMounted(async () => {
                 <li v-for="holding in tokenAccountDistribution.holdings" :key="holding.key">
                   <span class="token-account-name">{{ holding.label }}</span>
                   <span class="token-account-qty">数量 {{ formatDecimalText(holding.quantity) }}</span>
-                  <span class="token-account-value">{{ formatMoneyText(holding.valueU) }} U</span>
+                  <span class="token-account-value">{{ formatMoneyNumber(holding.value) }} U</span>
                   <span class="token-account-share">{{ formatSharePercent(holding.share) }}</span>
                 </li>
               </ul>

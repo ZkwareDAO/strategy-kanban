@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
-import { escapeHtml, formatMoneyNumber, formatSharePercent } from '@/utils/zkfin2027View'
+import { escapeHtml, formatDecimalText, formatMoneyNumber, formatSharePercent } from '@/utils/zkfin2027View'
 import type { TokenChartSlice } from '@/utils/zkfin2027View'
 
 export interface DonutOtherDetail {
@@ -58,7 +58,10 @@ const chartOption = computed<EChartsOption>(() => ({
         : undefined
       const slice = typeof index === 'number' ? props.slices[index] : undefined
       if (!slice) return ''
-      return `${escapeHtml(slice.fullName)}<br/>${props.valueLabel}：${formatMoneyNumber(slice.value)}<br/>占比：${formatSharePercent(slice.share)}`
+      const qtyLine = slice.quantity !== null && slice.quantity !== undefined
+        ? `<br/>数量：${escapeHtml(formatDecimalText(slice.quantity))}`
+        : ''
+      return `${escapeHtml(slice.fullName)}<br/>${props.valueLabel}：${formatMoneyNumber(slice.value)}${qtyLine}<br/>占比：${formatSharePercent(slice.share)}`
     },
   },
   series: [{
@@ -102,11 +105,12 @@ const chartOption = computed<EChartsOption>(() => ({
           v-for="slice in slices"
           :key="slice.key"
           class="legend-item"
-          :title="`${slice.fullName}，${valueLabel} ${formatMoneyNumber(slice.value)}，占比 ${formatSharePercent(slice.share)}`"
+          :title="`${slice.fullName}，${valueLabel} ${formatMoneyNumber(slice.value)}${slice.quantity !== null && slice.quantity !== undefined ? `，数量 ${formatDecimalText(slice.quantity)}` : ''}，占比 ${formatSharePercent(slice.share)}`"
         >
           <span class="legend-swatch" :style="{ backgroundColor: slice.color }"></span>
           <span class="legend-name">{{ slice.name }}</span>
           <span class="legend-value">{{ formatMoneyNumber(slice.value) }}</span>
+          <span v-if="slice.quantity !== null && slice.quantity !== undefined" class="legend-qty">数量 {{ formatDecimalText(slice.quantity) }}</span>
           <span class="legend-share">
             {{ formatSharePercent(slice.share) }}
             <button
@@ -211,7 +215,8 @@ const chartOption = computed<EChartsOption>(() => ({
   grid-template-columns: 10px minmax(0, 1fr) auto;
   grid-template-areas:
     "swatch name share"
-    "swatch value share";
+    "swatch value share"
+    "swatch qty share";
   align-items: center;
   column-gap: 8px;
   row-gap: 1px;
@@ -249,6 +254,16 @@ const chartOption = computed<EChartsOption>(() => ({
   color: #0f172a;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+.legend-qty {
+  grid-area: qty;
+  color: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .legend-share {

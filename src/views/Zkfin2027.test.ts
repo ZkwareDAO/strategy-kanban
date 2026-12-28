@@ -508,6 +508,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     expect(firstDetails.findAll('.legend-item')).toHaveLength(1)
     expect(firstDetails.find('.legend-item').text()).toContain('BTC')
     expect(firstDetails.find('.legend-item').text()).toContain('800,000.00')
+    expect(firstDetails.find('.legend-item').text()).toContain('数量 0.01')
     expect(firstDetails.find('.legend-item').text()).toContain('100.00%')
     expect(firstDetails.find('.chart-center').exists()).toBe(false)
     const firstChart = firstDetails.findComponent({ name: 'EChartPanel' })
