@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EChartsOption } from 'echarts'
+import { useRoute, useRouter } from 'vue-router'
 import EChartPanel from '@/components/charts/EChartPanel.vue'
 import DonutShareChart from '@/components/charts/DonutShareChart.vue'
+import DateStepper from '@/components/common/DateStepper.vue'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
 import type { Zkfin2027Report, Zkfin2027Token } from '@/models/zkfin2027'
 import { mapWithConcurrency } from '@/utils/concurrency'
 import { formatPct, formatSignedAmount, trendClass } from '@/utils/numberFormat'
+import { parseZkfinDateParam, recentIsoDates, todayBeijingIso } from '@/utils/isoDate'
 import {
   accountDisplayName,
   buildAccountChartSlices,
@@ -24,9 +27,9 @@ import {
   formatQuantitySigned,
   formatQuantityValue,
   formatSharePercent,
+  HISTORY_WINDOW_DAYS,
   liabilityKindLabel,
   parseNumericText,
-  selectHistoryDates,
   splitRowsByMinValue,
   tokenDisplayName,
 } from '@/utils/zkfin2027View'
@@ -34,9 +37,9 @@ import {
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error'
 type SortDirection = 'desc' | 'asc'
 
-const indexStatus = ref<LoadStatus>('loading')
-const indexError = ref('')
-const dates = ref<string[]>([])
+const route = useRoute()
+const router = useRouter()
+
 const selectedDate = ref('')
 
 const reportStatus = ref<LoadStatus>('idle')
@@ -55,12 +58,10 @@ const historyStatus = ref<'idle' | 'loading' | 'ready'>('idle')
 const historyReports = ref<Record<string, Zkfin2027Report>>({})
 const historyValidDates = ref<string[]>([])
 
-let indexSequence = 0
 let reportSequence = 0
 let historySequence = 0
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 
-const dateOptions = computed(() => [...dates.value].sort((a, b) => b.localeCompare(a)))
 const tokens = computed(() => report.value?.totals.tokens ?? [])
 const unpriced = computed(() => report.value?.totals.unpriced ?? [])
 const liabilities = computed(
@@ -274,8 +275,8 @@ async function ensureHistoryLoaded() {
   if (historyStatus.value !== 'idle' || !report.value || !selectedDate.value) return
   const currentReport = report.value
   const currentDate = currentReport.header.date ?? selectedDate.value
-  const windowDates = selectHistoryDates(dates.value, currentDate)
-  if (windowDates.length === 0 || windowDates.at(-1) !== currentDate) windowDates.push(currentDate)
+  // 无日期清单后按连续日历日取窗口，缺日由 404 自然跳过
+  const windowDates = recentIsoDates(currentDate, HISTORY_WINDOW_DAYS)
   const sequence = ++historySequence
   const selected = selectedDate.value
   historyStatus.value = 'loading'
@@ -339,42 +340,25 @@ onBeforeUnmount(() => {
   }
 })
 
-async function loadIndex(preferredDate?: string) {
-  const sequence = ++indexSequence
-  indexStatus.value = 'loading'
-  indexError.value = ''
-  let result
-  try {
-    result = await zkfin2027Repository.getIndex()
-  } catch {
-    result = null
+/** DateStepper 内部用 YYYYMMDD，与页面 ISO 日期在边界互转 */
+const stepperDate = computed(() => (selectedDate.value ? selectedDate.value.replace(/-/g, '') : ''))
+
+function syncUrl(date: string) {
+  if (date && route.query.date !== date) {
+    void router.replace({ query: { ...route.query, date }, hash: route.hash })
   }
-  if (sequence !== indexSequence) return
-  if (!result || result.status === 'error') {
-    indexStatus.value = 'error'
-    indexError.value = '日期索引读取失败，请稍后重试'
-    return
-  }
-  if (result.status === 'missing' || !result.value || result.value.dates.length === 0) {
-    dates.value = []
-    selectedDate.value = ''
-    report.value = null
-    reportStatus.value = 'idle'
-    indexStatus.value = 'missing'
-    return
-  }
-  dates.value = result.value.dates
-  indexStatus.value = 'ready'
-  const fallbackDate = [...dates.value].sort().at(-1)!
-  const nextDate = preferredDate && dates.value.includes(preferredDate)
-    ? preferredDate
-    : result.value.latest || fallbackDate
-  await loadReport(nextDate)
+}
+
+function onStepperChange(compact: string) {
+  const date = parseZkfinDateParam(compact)
+  if (!date || date === selectedDate.value) return
+  void loadReport(date)
 }
 
 async function loadReport(date: string) {
   if (!date) return
   selectedDate.value = date
+  syncUrl(date)
   sortDirection.value = 'desc'
   showFullSha.value = false
   showAccountCards.value = false
@@ -408,15 +392,10 @@ async function loadReport(date: string) {
   void ensureHistoryLoaded()
 }
 
-function onDateChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value
-  if (!value || value === selectedDate.value || !dates.value.includes(value)) return
-  void loadReport(value)
-}
-
-function retryIndex() {
-  void loadIndex()
-}
+watch(() => route.query.date, (value) => {
+  const date = parseZkfinDateParam(value)
+  if (date && date !== selectedDate.value) void loadReport(date)
+})
 
 function retryReport() {
   if (selectedDate.value) void loadReport(selectedDate.value)
@@ -424,28 +403,15 @@ function retryReport() {
 
 async function refreshData(manual = false) {
   if (refreshing.value) return
-  if (!manual && (indexStatus.value === 'loading' || reportStatus.value === 'loading')) return
+  if (!selectedDate.value) return
+  if (!manual && reportStatus.value === 'loading') return
   refreshing.value = true
   try {
     zkfin2027Repository.clearCache()
-    const currentDate = selectedDate.value
-    const indexResult = await zkfin2027Repository.getIndex().catch(() => null)
-    if (!indexResult || indexResult.status !== 'ok' || !indexResult.value || indexResult.value.dates.length === 0) {
-      if (manual) await loadIndex(currentDate || undefined)
-      return
-    }
-    dates.value = indexResult.value.dates
-    indexStatus.value = 'ready'
-    const targetDate = currentDate && dates.value.includes(currentDate)
-      ? currentDate
-      : (indexResult.value.latest || [...dates.value].sort().at(-1)!)
-    const reportResult = await zkfin2027Repository.getReport(targetDate).catch(() => null)
+    const date = selectedDate.value
+    const reportResult = await zkfin2027Repository.getReport(date).catch(() => null)
     if (!reportResult || reportResult.status !== 'ok' || !reportResult.value) {
-      if (manual) await loadReport(targetDate)
-      return
-    }
-    if (targetDate !== selectedDate.value) {
-      await loadReport(targetDate)
+      if (manual) await loadReport(date)
       return
     }
     const nextReport = reportResult.value
@@ -476,7 +442,8 @@ function toggleValueSort() {
 }
 
 onMounted(() => {
-  void loadIndex()
+  // URL ?date= 支持 YYYY-MM-DD 与 YYYYMMDD；缺省或非法回落北京时间今天
+  void loadReport(parseZkfinDateParam(route.query.date) || todayBeijingIso())
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange)
   }
@@ -494,30 +461,22 @@ onMounted(() => {
         <span class="toolbar-tag">只读报告</span>
       </div>
       <div class="toolbar-right">
-        <div v-if="reportStatus === 'ready' && report" class="date-chip" aria-label="数据日期与时点">
+        <div v-if="selectedDate" class="date-chip" aria-label="数据日期与时点">
           <span class="date-chip-label">数据日期</span>
-          <strong>{{ show(report.header.date ?? selectedDate) }}</strong>
+          <strong>{{ show(report?.header.date ?? selectedDate) }}</strong>
           <span class="date-chip-divider" aria-hidden="true"></span>
           <span class="date-chip-label">数据时点</span>
-          <strong>{{ show(report.header.dataTimepoint) }}</strong>
+          <strong>{{ show(report?.header.dataTimepoint ?? null) }}</strong>
         </div>
         <div class="date-tools">
-          <label class="date-label" for="zkfin2027-date">日期</label>
-          <select
-            id="zkfin2027-date"
-            class="date-select"
-            :value="selectedDate"
-            :disabled="indexStatus !== 'ready'"
-            @change="onDateChange"
-          >
-            <option v-for="date in dateOptions" :key="date" :value="date">{{ date }}</option>
-          </select>
+          <span class="date-label">日期</span>
+          <DateStepper :model-value="stepperDate" @update:model-value="onStepperChange" />
           <span v-if="reportStatus === 'loading'" class="loading-hint">读取中…</span>
           <button
             type="button"
             class="refresh-data-btn"
-            :disabled="refreshing || reportStatus === 'loading' || indexStatus !== 'ready'"
-            title="重新读取最新数据（页面每 30 秒自动检查更新）"
+            :disabled="refreshing || reportStatus === 'loading'"
+            title="重新读取当前日期数据（页面每 30 秒自动检查更新）"
             @click="refreshData(true)"
           >
             {{ refreshing ? '刷新中…' : '刷新' }}
@@ -526,25 +485,7 @@ onMounted(() => {
       </div>
     </header>
 
-    <section v-if="indexStatus === 'loading'" class="state-card" aria-busy="true">
-      正在读取日期索引…
-    </section>
-    <section v-else-if="indexStatus === 'error'" class="state-card error-card" role="alert">
-      <h2>zkfin2027 数据暂不可用</h2>
-      <p>{{ indexError }}</p>
-      <button type="button" class="action-btn" @click="retryIndex">重试</button>
-    </section>
-    <section v-else-if="indexStatus === 'missing'" class="state-card">
-      <h2>暂无 zkfin2027 数据</h2>
-      <p>
-        未找到可用的日期索引（index.json）。本地开发请将 reports 目录映射到
-        public/zkfin2027-data，并生成 index.json。
-      </p>
-      <button type="button" class="action-btn" @click="retryIndex">重新检查</button>
-    </section>
-
-    <template v-else>
-      <section v-if="reportStatus === 'loading'" class="state-card" aria-busy="true">
+    <section v-if="reportStatus === 'loading'" class="state-card" aria-busy="true">
         正在读取 {{ selectedDate }} 报告…
       </section>
       <section v-else-if="reportStatus === 'error'" class="state-card error-card" role="alert">
@@ -553,8 +494,10 @@ onMounted(() => {
         <button type="button" class="action-btn" @click="retryReport">重试</button>
       </section>
       <section v-else-if="reportStatus === 'missing'" class="state-card">
-        <h2>该日暂无报告</h2>
-        <p>未找到 {{ selectedDate }}/report.json，请切换日期或确认数据已同步。</p>
+        <h2>该日暂无 zkfin2027 数据</h2>
+        <p>
+          未找到 {{ selectedDate }}/report.json；可用日期选择或步进切换日期（真实源不做最新日索引）。
+        </p>
       </section>
 
       <template v-else-if="reportStatus === 'ready' && report">
@@ -1087,7 +1030,6 @@ onMounted(() => {
           </div>
         </details>
       </template>
-    </template>
 
     <div
       v-if="expandedToken && expandedTokenRow"
@@ -1283,28 +1225,6 @@ onMounted(() => {
 .date-label {
   color: #64748b;
   font-size: 12px;
-}
-
-.date-select {
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid #dbe3ef;
-  border-radius: 8px;
-  background: #fff;
-  color: #1e293b;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #93c5fd;
-    outline-offset: 2px;
-  }
 }
 
 .loading-hint {

@@ -1,7 +1,8 @@
 import type { DashboardCard } from '@/services/dailyDashboard'
 import { zkfin2027Repository } from '@/data/repository/zkfin2027Repository'
-import type { Zkfin2027Index, Zkfin2027Report } from '@/models/zkfin2027'
+import type { Zkfin2027Report } from '@/models/zkfin2027'
 import { mapWithConcurrency } from '@/utils/concurrency'
+import { parseZkfinDateParam, recentIsoDates, shiftIsoDate } from '@/utils/isoDate'
 
 export interface Zkfin2027TrendPoint {
   date: string
@@ -16,7 +17,7 @@ export interface Zkfin2027CardData {
   displayDate: string | null
   /** 首页当前选中日期 YYYY-MM-DD */
   requestedDate: string
-  /** 选中日期不在 index.json 中，已回退到 index.latest */
+  /** W60 起不再回退 latest，恒为 false；保留字段兼容 CardShell 模板 */
   fallback: boolean
   dataTimepoint: string | null
   totalAssetsU: string | null
@@ -28,34 +29,15 @@ export interface Zkfin2027CardData {
   netAssetsChangeU: number | null
   /** 日变动比率（小数契约，0.05 = 5%）；前一可用日缺失/为 0 时为 null */
   netAssetsChangePct: number | null
-  /** 截至显示日期、最多 30 个可用日的净资产序列（按日期升序） */
+  /** 截至显示日期、最多 30 个连续日历日（升序），缺日跳过 */
   trend: Zkfin2027TrendPoint[]
 }
 
-export type Zkfin2027CardRepository = Pick<typeof zkfin2027Repository, 'getIndex' | 'getReport'>
+export type Zkfin2027CardRepository = Pick<typeof zkfin2027Repository, 'getReport'>
 
-/** 首页日期 YYYYMMDD 或 YYYY-MM-DD → YYYY-MM-DD；非法返回空串。 */
+/** 首页日期 YYYYMMDD 或 YYYY-MM-DD → YYYY-MM-DD；非法或伪造日期返回空串。 */
 export function toIsoHomeDate(day: string): string {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day
-  if (/^\d{8}$/.test(day)) return `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`
-  return ''
-}
-
-export function resolveZkfin2027Date(
-  requestedIso: string,
-  index: Zkfin2027Index,
-): { date: string; fallback: boolean } | null {
-  const fallbackDate = index.latest || ([...index.dates].sort().at(-1) ?? '')
-  if (!fallbackDate) return null
-  if (requestedIso && index.dates.includes(requestedIso)) {
-    return { date: requestedIso, fallback: false }
-  }
-  return { date: fallbackDate, fallback: true }
-}
-
-/** 截至 displayDate 的最近 30 个可用日期（升序），用于净资产折线。 */
-export function selectZkfin2027TrendDates(dates: string[], displayDate: string): string[] {
-  return [...dates].sort().filter((date) => date <= displayDate).slice(-30)
+  return parseZkfinDateParam(day)
 }
 
 function numericOrNull(value: string | null): number | null {
@@ -108,6 +90,12 @@ async function readReport(
   }
 }
 
+/**
+ * 首页 zkfin2027 卡片（W60：无 index.json）。
+ *
+ * 直接读取所选日期的 report.json；该日无数据即空态，不回退最近有数据日期。
+ * 趋势与日变动按连续日历日窗口取数，缺日自然跳过。
+ */
 export async function loadZkfin2027Card(
   day: string,
   repository: Zkfin2027CardRepository = zkfin2027Repository,
@@ -115,33 +103,21 @@ export async function loadZkfin2027Card(
   const requestedDate = toIsoHomeDate(day)
   if (!requestedDate) return emptyCard('')
   try {
-    const indexResult = await repository.getIndex()
-    if (indexResult.status === 'error') {
-      throw new Error('zkfin2027 索引读取失败')
-    }
-    if (indexResult.status === 'missing' || !indexResult.value) {
-      return emptyCard(requestedDate)
-    }
-    const resolved = resolveZkfin2027Date(requestedDate, indexResult.value)
-    if (!resolved) return emptyCard(requestedDate)
-
-    const reportResult = await repository.getReport(resolved.date)
+    const reportResult = await repository.getReport(requestedDate)
     if (reportResult.status === 'error') {
-      throw new Error(`zkfin2027 报告读取失败：${resolved.date}`)
+      throw new Error(`zkfin2027 报告读取失败：${requestedDate}`)
     }
     if (reportResult.status === 'missing' || !reportResult.value) {
       return emptyCard(requestedDate)
     }
     const report = reportResult.value
-    const displayDate = report.header.date ?? resolved.date
-    const ascendingDates = [...indexResult.value.dates].sort()
-    const trendDates = selectZkfin2027TrendDates(ascendingDates, displayDate)
-    const previousDate = ascendingDates.filter((date) => date < displayDate).at(-1) ?? null
+    const displayDate = report.header.date ?? requestedDate
+    const trendDates = recentIsoDates(displayDate, 30)
+    const previousDate = shiftIsoDate(displayDate, -1)
 
-    const reports = new Map<string, Zkfin2027Report>([[resolved.date, report]])
-    const extraDates = new Set(trendDates.filter((date) => date !== resolved.date))
-    if (previousDate && !reports.has(previousDate)) extraDates.add(previousDate)
-    const fetched = await mapWithConcurrency([...extraDates], 6, async (date) => ({
+    const reports = new Map<string, Zkfin2027Report>([[requestedDate, report]])
+    const extraDates = trendDates.filter((date) => date !== requestedDate)
+    const fetched = await mapWithConcurrency(extraDates, 6, async (date) => ({
       date,
       report: await readReport(repository, date),
     }))
@@ -174,7 +150,7 @@ export async function loadZkfin2027Card(
         available: true,
         displayDate,
         requestedDate,
-        fallback: resolved.fallback,
+        fallback: false,
         dataTimepoint: report.header.dataTimepoint,
         totalAssetsU: report.totals.totalAssetsU,
         totalLiabilitiesU: report.totals.totalLiabilitiesU,

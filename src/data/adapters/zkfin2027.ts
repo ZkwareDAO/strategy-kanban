@@ -2,7 +2,6 @@ import type {
   Zkfin2027Account,
   Zkfin2027Balance,
   Zkfin2027Header,
-  Zkfin2027Index,
   Zkfin2027Liabilities,
   Zkfin2027LiabilityItem,
   Zkfin2027Report,
@@ -11,8 +10,6 @@ import type {
   Zkfin2027Totals,
   Zkfin2027UnpricedToken,
 } from '@/models/zkfin2027'
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -192,24 +189,4 @@ export function parseZkfin2027Report(raw: unknown): Zkfin2027Report {
     pmMainBalance: parseSelfServiceBalance(source.pm_main_balance),
     accounts: parseAccounts(source.accounts),
   }
-}
-
-/** 日期索引容错：只保留合法的 YYYY-MM-DD，去重；latest 非法时回退最大日期。 */
-export function parseZkfin2027Index(raw: unknown): Zkfin2027Index {
-  const source = isRecord(raw) ? raw : {}
-  const dates: string[] = []
-  const seen = new Set<string>()
-  if (Array.isArray(source.dates)) {
-    for (const item of source.dates) {
-      const date = text(item)
-      if (!date || !DATE_RE.test(date) || seen.has(date)) continue
-      seen.add(date)
-      dates.push(date)
-    }
-  }
-  const latestRaw = text(source.latest)
-  const latest = latestRaw && seen.has(latestRaw)
-    ? latestRaw
-    : (dates.length > 0 ? [...dates].sort().at(-1)! : '')
-  return { dates, latest }
 }

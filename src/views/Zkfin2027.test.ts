@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import Zkfin2027 from './Zkfin2027.vue'
 import { parseZkfin2027Report } from '@/data/adapters/zkfin2027'
 
 const repository = vi.hoisted(() => ({
-  getIndex: vi.fn(),
   getReport: vi.fn(),
   clearCache: vi.fn(),
 }))
@@ -13,13 +13,27 @@ vi.mock('@/data/repository/zkfin2027Repository', () => ({
   zkfin2027Repository: repository,
 }))
 
+// 默认日期（无 ?date= 时）固定为北京时间 2026-12-25，避免用例随真实日期漂移
+vi.mock('@/utils/isoDate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/isoDate')>()),
+  todayBeijingIso: () => '2026-12-25',
+}))
+
 const EChartStub = {
   name: 'EChartPanel',
   props: ['option', 'height'],
   template: '<div class="echart-stub" />',
 }
 
+const DateStepperStub = {
+  name: 'DateStepper',
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<div class="date-stepper-stub">{{ modelValue }}</div>',
+}
+
 const wrappers: VueWrapper[] = []
+let testRouter: ReturnType<typeof createRouter> | null = null
 
 const TOP_TOKENS: Array<[string, string, string, string]> = [
   ['btc', '6.45448512', '49418', '318967.75'],
@@ -166,9 +180,19 @@ function emptyReport() {
   return parseZkfin2027Report({})
 }
 
-async function mountPage() {
+async function mountPage(path = '/zkfin2027') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/zkfin2027', name: 'Zkfin2027', component: { template: '<div />' } }],
+  })
+  await router.push(path)
+  await router.isReady()
+  testRouter = router
   const wrapper = mount(Zkfin2027, {
-    global: { stubs: { EChartPanel: EChartStub } },
+    global: {
+      plugins: [router],
+      stubs: { EChartPanel: EChartStub, DateStepper: DateStepperStub },
+    },
   })
   wrappers.push(wrapper)
   await flushPromises()
@@ -176,16 +200,27 @@ async function mountPage() {
   return wrapper
 }
 
+function emitDate(date: string) {
+  const stepper = wrappers[wrappers.length - 1]?.findComponent({ name: 'DateStepper' })
+  stepper?.vm.$emit('update:modelValue', date)
+}
+
 function mockReady(report = makeReport()) {
-  repository.getIndex.mockResolvedValue({
-    value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-    status: 'ok',
-  })
   repository.getReport.mockResolvedValue({ value: report, status: 'ok' })
+}
+
+/** 只保留指定日期有报告，其余日期按 404 缺失返回 */
+function mockReports(reports: Record<string, ReturnType<typeof makeReport>>) {
+  repository.getReport.mockImplementation(async (date: string) => (
+    reports[date]
+      ? { value: reports[date], status: 'ok' as const }
+      : { value: null, status: 'missing' as const }
+  ))
 }
 
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  testRouter = null
   vi.clearAllMocks()
 })
 
@@ -195,7 +230,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
     const wrapper = await mountPage()
 
     expect(repository.getReport).toHaveBeenCalledWith('2026-12-25')
-    expect(wrapper.find('#zkfin2027-date').element).toHaveProperty('value', '2026-12-25')
+    expect(wrapper.find('.date-stepper-stub').text()).toBe('20261225')
     const toolbar = wrapper.find('.top-toolbar')
     expect(toolbar.text()).toContain('zkfin2027')
     expect(toolbar.text()).toContain('数据日期')
@@ -335,10 +370,6 @@ describe('Zkfin2027 页面 r3 排版', () => {
   })
 
   it('昨日余额变化列：正红负绿、无对比占位，变动过的代币排前面', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
     const report25 = makeReport()
     const report24 = makeReport((raw) => {
       raw.header.date = '2026-12-24'
@@ -347,10 +378,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       const ten = raw.totals.tokens.find((token) => token.token === 'ten')!
       ten.quantity = '20'
     })
-    repository.getReport.mockImplementation(async (date: string) => ({
-      value: date === '2026-12-24' ? report24 : report25,
-      status: 'ok' as const,
-    }))
+    mockReports({ '2026-12-24': report24, '2026-12-25': report25 })
     const wrapper = await mountPage()
     await flushPromises()
     await flushPromises()
@@ -568,14 +596,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       btc.quantity = '5.0'
       btc.value_u = '250000.00'
     })
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockImplementation(async (date: string) => ({
-      value: date === '2026-12-24' ? report24 : date === '2026-12-23' ? report23 : report25,
-      status: 'ok' as const,
-    }))
+    mockReports({ '2026-12-23': report23, '2026-12-24': report24, '2026-12-25': report25 })
     const wrapper = await mountPage()
     const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     expect(btcRow.attributes('aria-expanded')).toBe('false')
@@ -775,14 +796,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
       btc.quantity = '6.0'
       btc.value_u = '300000.00'
     })
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-22', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockImplementation(async (date: string) => ({
-      value: date === '2026-12-22' ? null : date === '2026-12-24' ? report24 : report25,
-      status: date === '2026-12-22' ? 'missing' as const : 'ok' as const,
-    }))
+    mockReports({ '2026-12-24': report24, '2026-12-25': report25 })
     const wrapper = await mountPage()
     const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     await btcRow.trigger('click')
@@ -798,11 +812,7 @@ describe('Zkfin2027 页面 r3 排版', () => {
   })
 
   it('无历史可用日时显示「暂无历史对比」', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
+    mockReports({ '2026-12-25': makeReport() })
     const wrapper = await mountPage()
     const btcRow = wrapper.findAll('.token-table .token-row').find((row) => row.text().includes('BTC'))!
     await btcRow.trigger('click')
@@ -943,23 +953,17 @@ describe('Zkfin2027 页面 r3 排版', () => {
       ]
       raw.liabilities = { items: [], total_u: '282561.41', pending: false }
     })
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
-    repository.getReport.mockImplementation(async (date: string) => ({
-      value: date === '2026-12-24' ? report24 : report25,
-      status: 'ok',
-    }))
+    mockReports({ '2026-12-24': report24, '2026-12-25': report25 })
     const wrapper = await mountPage()
     await wrapper.find('.sort-btn').trigger('click')
     await wrapper.find('.link-btn').trigger('click')
 
-    await wrapper.find('#zkfin2027-date').setValue('2026-12-24')
+    emitDate('20261224')
     await flushPromises()
     await flushPromises()
 
     expect(repository.getReport).toHaveBeenCalledWith('2026-12-24')
+    expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-24')
     expect(wrapper.find('[data-metric="total-assets"]').text()).toBe('1,039,658.28')
     expect(wrapper.find('[data-metric="net-assets"]').text()).toBe('757,096.87')
     expect(wrapper.find('.top-toolbar').text()).toContain('2230')
@@ -969,23 +973,29 @@ describe('Zkfin2027 页面 r3 排版', () => {
     )
   })
 
-  it('index 缺失 404 显示空态且不请求报告', async () => {
-    repository.getIndex.mockResolvedValue({ value: null, status: 'missing' })
-    const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('暂无 zkfin2027 数据')
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(repository.getReport).not.toHaveBeenCalled()
+  it('URL 直达：YYYYMMDD 与 YYYY-MM-DD 解析一致并回写稳定格式', async () => {
+    mockReady()
+    await mountPage('/zkfin2027?date=20261225')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-25')
+    expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-25')
   })
 
-  it('报告缺失 404 显示该日空态', async () => {
-    repository.getIndex.mockResolvedValue({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
+  it('无 URL 日期时默认加载北京时间今天并写入 URL', async () => {
+    mockReady()
+    const wrapper = await mountPage('/zkfin2027')
+    expect(repository.getReport).toHaveBeenCalledWith('2026-12-25')
+    expect(testRouter?.currentRoute.value.query.date).toBe('2026-12-25')
+    expect(wrapper.find('.date-stepper-stub').text()).toBe('20261225')
+  })
+
+  it('所选日期 404：显示无数据页，不回退旧日期且页头保留当前日期', async () => {
     repository.getReport.mockResolvedValue({ value: null, status: 'missing' })
-    const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('该日暂无报告')
+    const wrapper = await mountPage('/zkfin2027?date=2026-12-21')
+    expect(wrapper.text()).toContain('该日暂无 zkfin2027 数据')
     expect(wrapper.find('.hero').exists()).toBe(false)
+    expect(wrapper.find('.top-toolbar').text()).toContain('2026-12-21')
+    const requested = repository.getReport.mock.calls.map((call) => String(call[0]))
+    expect(requested.every((date) => date === '2026-12-21')).toBe(true)
   })
 
   it('手动刷新清缓存并原地更新为新报告数据', async () => {
@@ -1028,22 +1038,12 @@ describe('Zkfin2027 页面 r3 排版', () => {
     }
   })
 
-  it('索引/报告读取错误显示重试，不抛错', async () => {
-    repository.getIndex.mockResolvedValueOnce({ value: null, status: 'error' })
-    const wrapper = await mountPage()
-    expect(wrapper.find('[role="alert"]').text()).toContain('日期索引读取失败')
-
-    repository.getIndex.mockResolvedValueOnce({
-      value: { dates: ['2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
+  it('报告读取错误显示重试，不抛错', async () => {
     repository.getReport.mockResolvedValueOnce({ value: null, status: 'error' })
-    await wrapper.find('.action-btn').trigger('click')
-    await flushPromises()
-    await flushPromises()
+    const wrapper = await mountPage()
     expect(wrapper.find('[role="alert"]').text()).toContain('报告读取失败')
 
-    repository.getReport.mockResolvedValueOnce({ value: makeReport(), status: 'ok' })
+    repository.getReport.mockResolvedValue({ value: makeReport(), status: 'ok' })
     await wrapper.find('.action-btn').trigger('click')
     await flushPromises()
     await flushPromises()

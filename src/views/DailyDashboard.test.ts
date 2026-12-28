@@ -135,10 +135,6 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     vi.spyOn(zkfinRepository, 'getAssetRange').mockResolvedValue([])
     vi.spyOn(zkfinRepository, 'getRiskWarnings').mockResolvedValue([])
     vi.spyOn(zkfinRepository, 'getPortfolios').mockResolvedValue([])
-    vi.spyOn(zkfin2027Repository, 'getIndex').mockResolvedValue({
-      value: { dates: ['2026-12-23', '2026-12-24', '2026-12-25'], latest: '2026-12-25' },
-      status: 'ok',
-    })
     vi.spyOn(zkfin2027Repository, 'getReport').mockImplementation(async (date: string) => {
       const previous = date === '2026-12-24'
       return {
@@ -181,7 +177,9 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     expect(wrapper.text()).not.toMatch(/[A-D]\s*·/)
     expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--one')
     expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--odd')
-    expect(wrapper.text()).toContain('所选 2026-12-18 无数据，当前显示最新日期 2026-12-25')
+    // W60：卡片直读所选日期，不再回退最新日期
+    expect(wrapper.text()).toContain('数据日期：2026-12-18')
+    expect(wrapper.text()).not.toContain('当前显示最新日期')
   })
 
   it('?date=20261215 仅「当日 zkfin」与 zkfin2027 可见，标题无 D 序号', async () => {
@@ -235,7 +233,7 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     expect(wrapper.find('.card-grid').classes()).not.toContain('card-grid--one')
   })
 
-  it('?date=20261221 不展示 12-18 资产，整页空态且仅剩 zkfin2027 回退卡', async () => {
+  it('?date=20261221 不展示 12-18 资产，整页空态但 zkfin2027 卡直读所选日', async () => {
     const { wrapper } = await mountPage('/?date=20261221')
     expect(wrapper.find('.whole-empty').exists()).toBe(true)
     expect(wrapper.text()).toContain('该日暂无数据')
@@ -244,7 +242,8 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     expect(wrapper.findAll('.dashboard-card')).toHaveLength(1)
     expect(wrapper.findAll('.dashboard-card h2').map((node) => node.text())).toEqual(['zkfin2027'])
     expect(wrapper.find('.card-grid').classes()).toContain('card-grid--one')
-    expect(wrapper.text()).toContain('所选 2026-12-21 无数据，当前显示最新日期 2026-12-25')
+    expect(wrapper.text()).toContain('数据日期：2026-12-21')
+    expect(wrapper.text()).not.toContain('当前显示最新日期')
   })
 
   it('无 query 默认取最新可用日 20261218（今天无数据），可见两张卡', async () => {
@@ -291,7 +290,7 @@ describe('DailyDashboard 首页最新日期与无数据卡隐藏', () => {
     expect(card!.text()).toContain('-5,904.35')
     expect(card!.text()).toContain('-0.78%')
     expect(card!.text()).toContain('未定价代币')
-    expect(card!.find('.trend-block').attributes('data-point-count')).toBe('3')
+    expect(card!.find('.trend-block').attributes('data-point-count')).toBe('30')
     expect(card!.text()).not.toContain('无数据，当前显示最新日期')
     const link = card!.find('a[href="/zkfin2027"]')
     expect(link.exists()).toBe(true)

@@ -95,8 +95,3 @@ export interface Zkfin2027Report {
   pmMainBalance: Zkfin2027SelfServiceBalance | null
   accounts: Zkfin2027Account[]
 }
-
-export interface Zkfin2027Index {
-  dates: string[]
-  latest: string
-}

@@ -18,7 +18,6 @@ import {
   formatQuantityValue,
   formatSharePercent,
   liabilityKindLabel,
-  selectHistoryDates,
   shortTokenName,
   splitRowsByMinValue,
   tokenChartLabel,
@@ -367,15 +366,6 @@ describe('r5 代币历史变化', () => {
       },
     })
   }
-
-  it('selectHistoryDates 取截至显示日最近最多 7 个日期（升序）', () => {
-    const dates = Array.from({ length: 9 }, (_, index) => `2026-12-${String(index + 10).padStart(2, '0')}`)
-    expect(selectHistoryDates(dates, '2026-12-18')).toEqual([
-      '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18',
-    ])
-    expect(selectHistoryDates(['2026-12-23', '2026-12-24', '2026-12-25'], '2026-12-24'))
-      .toEqual(['2026-12-23', '2026-12-24'])
-  })
 
   it('computeQuantityChange / formatQuantitySigned', () => {
     expect(computeQuantityChange('12', '10')).toEqual({ current: 12, previous: 10, delta: 2, pct: 0.2 })

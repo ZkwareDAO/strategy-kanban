@@ -482,18 +482,6 @@ export function buildAccountViews(
     })
 }
 
-/** 截至 displayDate 的最近 ≤limit 个可用日期（升序）；用于近 7 日余额变化。 */
-export function selectHistoryDates(
-  indexDates: string[],
-  displayDate: string,
-  limit = HISTORY_WINDOW_DAYS,
-): string[] {
-  return [...indexDates]
-    .sort()
-    .filter((date) => date <= displayDate)
-    .slice(-limit)
-}
-
 export interface QuantityChange {
   current: number | null
   previous: number | null

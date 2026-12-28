@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseZkfin2027Index, parseZkfin2027Report } from './zkfin2027'
+import { parseZkfin2027Report } from './zkfin2027'
 
 describe('parseZkfin2027Report', () => {
   it('保留字符串数值并解析完整报告结构', () => {
@@ -210,29 +210,5 @@ describe('parseZkfin2027Report', () => {
       tokens: [],
     })
     expect(parseZkfin2027Report({ accounts: 'bad' }).accounts).toEqual([])
-  })
-})
-
-describe('parseZkfin2027Index', () => {
-  it('过滤非法日期、去重，并保留合法 latest', () => {
-    expect(parseZkfin2027Index({
-      dates: ['2026-12-25', 'bad', '2026-12-23', '2026-12-25', '20261224'],
-      latest: '2026-12-25',
-    })).toEqual({
-      dates: ['2026-12-25', '2026-12-23'],
-      latest: '2026-12-25',
-    })
-  })
-
-  it('latest 缺失或不在清单中时回退最大日期', () => {
-    expect(parseZkfin2027Index({ dates: ['2026-12-23', '2026-12-25'] })).toEqual({
-      dates: ['2026-12-23', '2026-12-25'],
-      latest: '2026-12-25',
-    })
-    expect(parseZkfin2027Index({ dates: [], latest: '2026-12-25' })).toEqual({
-      dates: [],
-      latest: '',
-    })
-    expect(parseZkfin2027Index(null)).toEqual({ dates: [], latest: '' })
   })
 })
